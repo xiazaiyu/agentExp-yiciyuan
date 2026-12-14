@@ -75,11 +75,18 @@ def _make_stream(content: str, prompt_tokens: int, cached_tokens: int | None, ou
 
 def test_pricing_base_vs_base2():
     p = yb.Pricing()
-    # base hit: 0.15*(8000-4096) + 0.12*4096 + 0.30*10000 = 585.6 + 491.52 + 3000 = 4077.12 microUSD
-    assert p.call_usd(8000, 4096, 10000) == pytest.approx(0.00407712, rel=1e-6)
-    # base2 miss: 0.375*8000 + 0.75*10000 = 3000 + 7500 = 10500 microUSD
-    assert p.call_usd(8000, 0, 10000) == pytest.approx(0.0105, rel=1e-6)
-    assert p.call_usd(8000, None, 10000) == pytest.approx(0.0105, rel=1e-6)
+    # 2026-12-14 dual-gate base hit (inp >= 7000 AND cached >= 5000):
+    # 0.12*(8000-5120) + 0.09*5120 + 0.48*10000 = 345.6 + 460.8 + 4800 = 5606.4 microUSD
+    assert p.is_base_tier(8000, 5120) is True
+    assert p.call_usd(8000, 5120, 10000) == pytest.approx(0.0056064, rel=1e-6)
+    # base2 when cached < 5000 even if input >= 7000 (verified B4 probe: 7441 / 4864 -> base2!)
+    assert p.is_base_tier(7441, 4864) is False
+    # base2 when input < 7000 even if cached >= 5000 (verified live log: 6875 / 6656 -> base2!)
+    assert p.is_base_tier(6875, 6656) is False
+    # base2 miss: 0.48*8000 + 1.44*10000 = 3840 + 14400 = 18240 microUSD
+    assert p.call_usd(8000, 4864, 10000) == pytest.approx(0.01824, rel=1e-6)
+    assert p.call_usd(8000, 0, 10000) == pytest.approx(0.01824, rel=1e-6)
+    assert p.call_usd(8000, None, 10000) == pytest.approx(0.01824, rel=1e-6)
 
 
 def test_unify_formation_system_merges_published_variants():
@@ -408,7 +415,9 @@ def test_offline_check_scans_real_windows_without_network(tmp_path, capsys):
     sample.write_text("# Test Paper\n\n" + ("Method details and experimental findings. " * 200), encoding="utf-8")
     yb.main([str(sample), "--out", str(tmp_path / "out"), "--check"])
     err_out = capsys.readouterr().err
-    assert "[check] tokenizer=exact_v41" in err_out or "[check] tokenizer=zero_dep_est" in err_out
+    assert f"[check] kit_version={yb.KIT_VERSION}" in err_out
+    assert "tokenizer=exact_v41" in err_out or "tokenizer=zero_dep_est" in err_out
+    assert "strategy=spec" in err_out
     assert "[check-corpus] runnable=1" in err_out
     assert "zero_warm=" in err_out
 
@@ -589,18 +598,25 @@ def test_warmup_strategy_preserves_unmodified_system_prompt():
         async def fake_create(**kwargs):
             seen_sys.append(kwargs["messages"][0]["content"])
             if kwargs["max_tokens"] == 1:
-                return _make_stream("", prompt_tokens=3200, cached_tokens=0, out_tokens=1, reasoning_tokens=1)
-            return _make_stream('{"ok": true}', prompt_tokens=5500, cached_tokens=3072, out_tokens=200, reasoning_tokens=150)
+                return _make_stream("", prompt_tokens=5122, cached_tokens=0, out_tokens=1, reasoning_tokens=1)
+            return _make_stream('{"ok": true}', prompt_tokens=8500, cached_tokens=5120, out_tokens=200, reasoning_tokens=150)
 
         client._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)))
         orig_sys = _build_doc_system(ask_published=False, ask_domain=True, language="zh")
         orig_sys += "\n\nRespond with only a JSON object that matches this JSON schema:\n" + json.dumps(
             _ReadOut.model_json_schema(), separators=(",", ":")
         )
-        text, _, err = await client._complete_with_retries("paper content " * 900, orig_sys, stage="formation")
+        # Long prompt (>= 7,000 tokens): sends 1 per-window warmup (>= 5,120) + 1 formal with ZERO prompt edit
+        text, _, err = await client._complete_with_retries("paper content " * 2600, orig_sys, stage="formation")
         assert err is None and text == '{"ok": true}'
-        assert len(seen_sys) == 2  # 1 per-window warmup + 1 formal
+        assert len(seen_sys) == 2
         assert all(s == orig_sys for s in seen_sys)  # ZERO prompt modification!
+
+        # Short prompt (< 7,000 tokens): skips futile warmup under 2026-12-14 dual gate
+        seen_sys.clear()
+        text2, _, err2 = await client._complete_with_retries("short paper body " * 80, orig_sys, stage="formation")
+        assert err2 is None and text2 == '{"ok": true}'
+        assert len(seen_sys) == 1 and seen_sys[0] == orig_sys
         await client.close()
 
     asyncio.run(_run())
@@ -896,11 +912,11 @@ def test_p0_2_upstream_401_echoed_secret_redacted_everywhere(monkeypatch, tmp_pa
             user_txt = ckwargs["messages"][1]["content"]
             # Allow paper 1 extraction to succeed so the real review pipeline executes and hits 401!
             if "Review anchor evidence sentence holds steadily." in user_txt and ckwargs.get("max_tokens") != 1:
-                if "lessons" in ckwargs["messages"][0]["content"] and "evidential_support" not in ckwargs["messages"][0]["content"]:
+                if '"lessons"' in ckwargs["messages"][0]["content"] and '"reviews"' not in ckwargs["messages"][0]["content"]:
                     pm = re.search(r"\[(\d+)\]\s*[^\n]*Review anchor evidence", user_txt)
                     span_idx = int(pm.group(1)) if pm else 0
                     body = _valid_readout_json("Review anchor evidence sentence holds steadily.", span_idx)
-                    return _make_stream(body, prompt_tokens=4500, cached_tokens=3072, out_tokens=1200, reasoning_tokens=800)
+                    return _make_stream(body, prompt_tokens=7600, cached_tokens=7168, out_tokens=1200, reasoning_tokens=800)
             raise openai.AuthenticationError(
                 f"Incorrect API key provided: {fake_key} (Bearer {fake_key})",
                 response=resp_401,
@@ -929,7 +945,7 @@ def test_p0_2_upstream_401_echoed_secret_redacted_everywhere(monkeypatch, tmp_pa
     rep_files = sorted(out_dir.glob("cost-report-*.json"))
     assert rep_files
     rep_data = json.loads(rep_files[-1].read_text(encoding="utf-8"))
-    assert rep_data["stages"]["cascade_warmup"]["failed_calls"] >= 1
+    assert rep_data["stages"]["init_warmup"]["failed_calls"] >= 1
     assert rep_data["stages"]["formation"]["failed_calls"] >= 1
     assert rep_data["stages"]["evaluation"]["failed_calls"] >= 1
     for fpath in out_dir.rglob("*"):
@@ -959,10 +975,12 @@ def test_p1_1_channel_abort_stops_queue_and_exits_nonzero(monkeypatch, tmp_path)
 
     def _patched_init(self, *args, **kwargs):
         orig_init(self, *args, **kwargs)
+        self.warmup_delay_s = 0.0
+        self.init_warmup_pings = 1
 
         async def broken_create(**ckwargs):
             if ckwargs.get("max_tokens") == 1:
-                return _make_stream("", prompt_tokens=3072, cached_tokens=0, out_tokens=1, reasoning_tokens=1)
+                return _make_stream("", prompt_tokens=7220, cached_tokens=0, out_tokens=1, reasoning_tokens=1)
             dispatched["formal"] += 1
             # Return tiny prompt_tokens << expected full y_tokens -> triggers strict system_dropped abort!
             return _make_stream('{"lessons":[]}', prompt_tokens=400, cached_tokens=0, out_tokens=30, reasoning_tokens=10)
@@ -1015,17 +1033,19 @@ def test_p1_2_crash_safe_cost_events_preserve_killed_run_and_dedupe_empty_resume
 
     def _patched_init(self, *args, **kwargs):
         orig_init(self, *args, **kwargs)
+        self.warmup_delay_s = 0.0
+        self.init_warmup_pings = 1
 
         async def ok_create(**ckwargs):
             if ckwargs.get("max_tokens") == 1:
-                return _make_stream("", prompt_tokens=3072, cached_tokens=0, out_tokens=1, reasoning_tokens=1)
+                return _make_stream("", prompt_tokens=7220, cached_tokens=0, out_tokens=1, reasoning_tokens=1)
             prompt_txt = ckwargs["messages"][1]["content"]
             m = re.search(r"Anchor fact (\d+) holds consistently\.", prompt_txt)
             idx = int(m.group(1)) if m else 0
             pm = re.search(r"\[(\d+)\]\s*[^\n]*Anchor fact", prompt_txt)
             span_idx = int(pm.group(1)) if pm else 0
             body = _valid_readout_json(f"Anchor fact {idx} holds consistently.", span_idx)
-            return _make_stream(body, prompt_tokens=4500, cached_tokens=3072, out_tokens=2000, reasoning_tokens=1500)
+            return _make_stream(body, prompt_tokens=7600, cached_tokens=7168, out_tokens=2000, reasoning_tokens=1500)
 
         self._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=ok_create)))
 
@@ -1130,8 +1150,580 @@ def test_cli_help_matches_actual_defaults(capsys):
         yb.parse_args(["--help"])
     assert excinfo.value.code == 0
     help_txt = capsys.readouterr().out
-    assert "--strategy warmup" in help_txt or "warmup" in help_txt
+    assert "--strategy spec" in help_txt
+    assert "T6144" in help_txt
     assert "static` strategy (default" not in help_txt
     assert "wait `1.5s`" not in help_txt
     assert "170" in help_txt
-    assert "2.0s" in help_txt
+
+
+def test_v2_spec_nested_tiers_zero_examples_and_dual_gate_routing():
+    """v2.0.0: `spec` tiers must be strictly nested (T6144 ⊂ T7168 ⊂ T8192), contain zero synthetic
+    JSON example blocks in extraction spec, and route short/normal/long prompts to satisfy
+    BOTH `Y >= 7,064` AND `2 * L >= Y` AND `L >= 5,000`.
+    """
+    # Zero synthetic JSON examples in v2 extraction spec modules (preventing evidential_support drift!)
+    spec_text = yb._EXT_SPEC_T6144 + yb._EXT_SPEC_T7168_EXT + yb._EXT_SPEC_T8192_EXT
+    assert "```json" not in spec_text
+
+    tok = yb.LocalV41Tokenizer(yb._BUNDLED_V41_TOKENIZER)
+    assert tok.available
+    gate = AdaptiveConcurrencyGate(start_limit=1, min_limit=1, max_limit=1)
+    tel = yb.BaseCostTelemetry(yb.Pricing())
+    client = yb.YiciyuanBaseClient(
+        model=yb.DEFAULT_MODEL,
+        base_url=yb.DEFAULT_URL,
+        api_key="dummy",
+        gate=gate,
+        telemetry=tel,
+        cost_telemetry=tel,
+        strategy="spec",
+        reasoning_effort="high",
+        review_reasoning_effort="low",
+        tokenizer=tok,
+    )
+    doc_sys = _build_doc_system(ask_published=True, ask_domain=True, language="zh")
+    doc_sys += "\n\nRespond with only a JSON object that matches this JSON schema:\n" + json.dumps(
+        _ReadOut.model_json_schema(), separators=(",", ":")
+    )
+    ext_tiers = client._build_tiers(doc_sys, "formation", "high")
+    assert [t.target_1024 for t in ext_tiers] == [6144, 7168, 8192]
+    assert ext_tiers[1].system_text.startswith(ext_tiers[0].system_text)
+    assert ext_tiers[2].system_text.startswith(ext_tiers[1].system_text)
+
+    # Short prompt (< 800 user tokens): MUST auto-promote to T7168 so Y >= 7,064!
+    t_short, y_short, ok_short = client._select_tier(ext_tiers, "Short paper excerpt. " * 20, "high")
+    assert t_short.target_1024 == 7168 and y_short >= 7064 and ok_short is True
+
+    # Normal prompt (~2,500 user tokens): picks T6144
+    t_norm, y_norm, ok_norm = client._select_tier(ext_tiers, "Method empirical detail sentence. " * 450, "high")
+    assert t_norm.target_1024 == 6144 and 7064 <= y_norm <= 12288 and ok_norm is True
+
+    # Review tiers (batch T6144/T7168 + single T7168)
+    rs, rb = _build_review_systems("zh")
+    rb += "\n\nRespond with only a JSON object that matches this JSON schema:\n" + json.dumps(
+        _BatchReviewOut.model_json_schema(), separators=(",", ":")
+    )
+    rs += "\n\nRespond with only a JSON object that matches this JSON schema:\n" + json.dumps(
+        _ReviewOut.model_json_schema(), separators=(",", ":")
+    )
+    rb_tiers = client._build_tiers(rb, "evaluation", "low")
+    rs_tiers = client._build_tiers(rs, "evaluation", "low")
+    assert [t.target_1024 for t in rb_tiers] == [6144, 7168]
+    assert rb_tiers[1].system_text.startswith(rb_tiers[0].system_text)
+    assert [t.target_1024 for t in rs_tiers] == [7168]
+    asyncio.run(client.close())
+    tok.close()
+
+
+def test_v2_spec_multi_pool_init_warmup_fires_4_pings_once():
+    """v2.0.0: `spec` sends 4 init_warmup pings once across concurrent formal calls to warm all pools."""
+    async def _run():
+        gate = AdaptiveConcurrencyGate(start_limit=8, min_limit=1, max_limit=8)
+        tel = yb.BaseCostTelemetry(yb.Pricing())
+        client = yb.YiciyuanBaseClient(
+            model=yb.DEFAULT_MODEL,
+            base_url=yb.DEFAULT_URL,
+            api_key="dummy",
+            gate=gate,
+            telemetry=tel,
+            cost_telemetry=tel,
+            strategy="spec",
+            reasoning_effort="high",
+            warmup_delay_s=0.0,
+            tokenizer=None,
+        )
+        assert client.init_warmup_pings == 4
+        calls: list[dict] = []
+
+        async def fake_create(**kwargs):
+            calls.append(kwargs)
+            if kwargs["max_tokens"] == 1:
+                return _make_stream("", prompt_tokens=6375, cached_tokens=0, out_tokens=1, reasoning_tokens=1)
+            return _make_stream('{"ok": true}', prompt_tokens=9200, cached_tokens=6144, out_tokens=600, reasoning_tokens=400)
+
+        client._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)))
+        doc_sys = _build_doc_system(ask_published=True, ask_domain=True, language="zh")
+        doc_sys += "\n\nRespond with only a JSON object that matches this JSON schema:\n" + json.dumps(
+            _ReadOut.model_json_schema(), separators=(",", ":")
+        )
+        res = await asyncio.gather(
+            *(client._complete_with_retries(f"paper window {i} " * 450, doc_sys, stage="formation") for i in range(5))
+        )
+        assert all(err is None for _, _, err in res)
+        warm_calls = [c for c in calls if c["max_tokens"] == 1]
+        formal_calls = [c for c in calls if c["max_tokens"] != 1]
+        assert len(warm_calls) == 4
+        assert len(formal_calls) == 5
+        rep = tel.report(units_formed=10)
+        assert rep["stages"]["init_warmup"]["calls"] == 4
+        assert rep["stages"]["formation"]["base_hits"] == 5
+        assert rep["stages"]["formation"]["base2_misses"] == 0
+        await client.close()
+
+    asyncio.run(_run())
+
+
+def test_p1_1_spec_anchor_and_domain_consistency_and_all_effort_tiers():
+    """P1-1: Extraction spec must allow `<document_context>` `[i, i]` citations in `evidence_spans`,
+    exempt `domain` English `<L1> / <L2>`, and hit exact nested targets across high/low/None.
+    """
+    import hashlib
+
+    spec = yb._EXT_SPEC_T6144 + yb._EXT_SPEC_T7168_EXT + yb._EXT_SPEC_T8192_EXT
+    # Must NOT contradict original prompt's cross-window anchor span requirement
+    assert "必须严格落在当前窗口给定段落编号范围内" not in spec
+    assert "未引用已剔除的致谢、参考文献或锚点段落" not in spec
+    assert "`[i, i]`" in spec and "<document_context>" in spec
+    # Must explicitly exempt `domain` English <L1> / <L2> alongside `quote`
+    assert "`domain`" in spec and "<L1> / <L2>" in spec
+
+    tok = yb.LocalV41Tokenizer(yb._BUNDLED_V41_TOKENIZER)
+    assert tok.available
+    gate = AdaptiveConcurrencyGate(start_limit=1, min_limit=1, max_limit=1)
+    tel = yb.BaseCostTelemetry(yb.Pricing())
+    cli = yb.YiciyuanBaseClient(
+        model=yb.DEFAULT_MODEL,
+        base_url=yb.DEFAULT_URL,
+        api_key="dummy",
+        gate=gate,
+        telemetry=tel,
+        cost_telemetry=tel,
+        strategy="spec",
+        tokenizer=tok,
+    )
+    doc_sys = _build_doc_system(ask_published=True, ask_domain=True, language="zh")
+    doc_sys += "\n\nRespond with only a JSON object that matches this JSON schema:\n" + json.dumps(
+        _ReadOut.model_json_schema(), separators=(",", ":")
+    )
+    rs, rb = _build_review_systems("zh")
+    rs += "\n\nRespond with only a JSON object that matches this JSON schema:\n" + json.dumps(
+        _ReviewOut.model_json_schema(), separators=(",", ":")
+    )
+    rb += "\n\nRespond with only a JSON object that matches this JSON schema:\n" + json.dumps(
+        _BatchReviewOut.model_json_schema(), separators=(",", ":")
+    )
+
+    for eff in ("high", "low", None):
+        ext_t = cli._build_tiers(doc_sys, "formation", eff)
+        rb_t = cli._build_tiers(rb, "evaluation", eff)
+        rs_t = cli._build_tiers(rs, "evaluation", eff)
+        assert [t.target_1024 for t in ext_t] == [6144, 7168, 8192]
+        assert [t.target_1024 for t in rb_t] == [6144, 7168]
+        assert [t.target_1024 for t in rs_t] == [7168]
+        if eff == "high":
+            for t in ext_t:
+                h = hashlib.sha256(t.system_text.encode()).hexdigest()[:16]
+                assert h in yb._VERIFIED_SYS_TOKENS
+        if eff == "low":
+            for t in rb_t + rs_t:
+                h = hashlib.sha256(t.system_text.encode()).hexdigest()[:16]
+                assert h in yb._VERIFIED_SYS_TOKENS
+            for bad in ('"reviews"', "<items>", "U1..Uk", '<item id="Uk">'):
+                assert bad not in rs_t[0].system_text
+    asyncio.run(cli.close())
+    tok.close()
+
+
+def test_p1_2_single_review_and_fallback_reuse_batch_rb_tier_without_extra_warmup(tmp_path):
+    """P1-2: Under `single_review_via_batch=True` (`spec`), BOTH single-unit reviews and dropped-item
+    batch fallbacks reuse `_BatchReviewOut` + `rb_spec_*` (zero `_ReviewOut` calls, zero extra warmup,
+    and zero infinite retry loop if a 1-item review fails).
+    """
+    from agentexp.bulk import BulkConfig, discover_bulk_inputs, run_bulk_read
+    from agentexp.evaluation.review import CRITERIA
+
+    # 3 papers -> 3 units -> batch of 3; drop U2 once so fallback triggers, AND test 1-paper failure termination!
+    pdir = tmp_path / "papers"
+    pdir.mkdir()
+    for i in range(3):
+        (pdir / f"p{i}.md").write_text(
+            f"# Paper {i}\n\n" + (f"Evidence sentence {i} proves mechanism {i} clearly. " * 25),
+            encoding="utf-8",
+        )
+    out_dir = tmp_path / "out"
+    items = discover_bulk_inputs(pdir)
+
+    seen_rev_schemas: list[str] = []
+    seen_rev_systems: set[str] = set()
+    dropped_u2_once = {"done": False}
+    warm_tiers: list[str] = []
+
+    async def _run():
+        gate = AdaptiveConcurrencyGate(start_limit=4, min_limit=1, max_limit=4)
+        tel = yb.BaseCostTelemetry(yb.Pricing())
+        cli = yb.YiciyuanBaseClient(
+            model=yb.DEFAULT_MODEL,
+            base_url=yb.DEFAULT_URL,
+            api_key="dummy",
+            gate=gate,
+            telemetry=tel,
+            cost_telemetry=tel,
+            strategy="spec",
+            reasoning_effort="high",
+            review_reasoning_effort="low",
+            warmup_delay_s=0.0,
+            init_warmup_pings=1,
+            tokenizer=None,
+        )
+
+        async def fake_create(**kwargs):
+            sys_txt = kwargs["messages"][0]["content"]
+            usr_txt = kwargs["messages"][1]["content"]
+            if kwargs["max_tokens"] == 1:
+                warm_tiers.append("eval_batch" if "<items>" in sys_txt else ("eval_single" if "evidential_support" in sys_txt and '"lessons"' not in sys_txt else "ext"))
+                return _make_stream("", prompt_tokens=7400, cached_tokens=0, out_tokens=1, reasoning_tokens=1)
+            if '"lessons"' in sys_txt and '"reviews"' not in sys_txt:
+                m = re.search(r"Evidence sentence (\d+) proves mechanism", usr_txt)
+                idx = int(m.group(1)) if m else 0
+                pm = re.search(r"\[(\d+)\]\s*[^\n]*Evidence sentence", usr_txt)
+                sidx = int(pm.group(1)) if pm else 0
+                body = _valid_readout_json(f"Evidence sentence {idx} proves mechanism {idx} clearly.", sidx)
+                return _make_stream(body, prompt_tokens=7800, cached_tokens=7168, out_tokens=800, reasoning_tokens=400)
+            # Review call!
+            seen_rev_schemas.append("batch" if "<items>" in sys_txt else "single")
+            seen_rev_systems.add(sys_txt[:120])
+            aliases = re.findall(r'<item id="(U\d+)">', usr_txt)
+            reviews = []
+            for alias in aliases:
+                if len(aliases) > 1 and alias == "U2" and not dropped_u2_once["done"]:
+                    dropped_u2_once["done"] = True
+                    continue
+                reviews.append(
+                    {
+                        "id": alias,
+                        "scores": [{"criterion": c, "comment": "证据充分", "score": 4} for c in CRITERIA],
+                        "feedback": "质量达标",
+                    }
+                )
+            return _make_stream(
+                json.dumps({"reviews": reviews}, ensure_ascii=False),
+                prompt_tokens=8500,
+                cached_tokens=6144,
+                out_tokens=600,
+                reasoning_tokens=300,
+            )
+
+        cli._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)))
+        cfg = BulkConfig(
+            start_concurrency=4,
+            min_concurrency=1,
+            max_concurrency=4,
+            review=True,
+            review_batch_size=3,
+            single_review_via_batch=True,
+            language="zh",
+        )
+        res = await run_bulk_read(items, out_dir, config=cfg, llm_client=cli, gate=gate, telemetry=tel, on_progress=lambda _: None)
+        assert res["outcomes"]["reviews_done"] == 3
+        assert res["outcomes"]["reviews_failed"] == 0
+        assert res["outcomes"]["review_fallbacks"] == 1
+        assert seen_rev_schemas and all(s == "batch" for s in seen_rev_schemas)
+        assert "eval_single" not in warm_tiers
+
+        # Also verify standalone direct `_ReviewOut` call skips init_warmup under `spec`!
+        warm_before = tel.buckets["init_warmup"]["calls"]
+        rs, _ = _build_review_systems("zh")
+        rs += "\n\nRespond with only a JSON object that matches this JSON schema:\n" + json.dumps(
+            _ReviewOut.model_json_schema(), separators=(",", ":")
+        )
+        await cli._complete_with_retries("single evidence unit", rs, stage="evaluation")
+        assert tel.buckets["init_warmup"]["calls"] == warm_before
+
+        # Also verify a failing 1-item batch review does NOT loop infinitely!
+        out_fail = tmp_path / "out_fail"
+        p1 = tmp_path / "one.md"
+        p1.write_text("# Fail Rev\n\n" + ("Evidence sentence 9 proves mechanism 9 clearly. " * 25), encoding="utf-8")
+        tel_f = yb.BaseCostTelemetry(yb.Pricing())
+        cli_f = yb.YiciyuanBaseClient(
+            model=yb.DEFAULT_MODEL,
+            base_url=yb.DEFAULT_URL,
+            api_key="dummy",
+            gate=gate,
+            telemetry=tel_f,
+            cost_telemetry=tel_f,
+            strategy="spec",
+            reasoning_effort="high",
+            review_reasoning_effort="low",
+            warmup_delay_s=0.0,
+            init_warmup_pings=1,
+            tokenizer=None,
+        )
+
+        async def fail_rev_create(**kwargs):
+            sys_txt = kwargs["messages"][0]["content"]
+            usr_txt = kwargs["messages"][1]["content"]
+            if kwargs["max_tokens"] == 1:
+                return _make_stream("", prompt_tokens=7400, cached_tokens=0, out_tokens=1, reasoning_tokens=1)
+            if '"lessons"' in sys_txt and '"reviews"' not in sys_txt:
+                pm = re.search(r"\[(\d+)\]\s*[^\n]*Evidence sentence", usr_txt)
+                sidx = int(pm.group(1)) if pm else 0
+                body = _valid_readout_json("Evidence sentence 9 proves mechanism 9 clearly.", sidx)
+                return _make_stream(body, prompt_tokens=7800, cached_tokens=7168, out_tokens=800, reasoning_tokens=400)
+            # Return empty reviews list -> missing U1 on a 1-unit call must fail once and terminate!
+            return _make_stream('{"reviews": []}', prompt_tokens=8500, cached_tokens=6144, out_tokens=50, reasoning_tokens=20)
+
+        cli_f._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fail_rev_create)))
+        res_f = await run_bulk_read(
+            discover_bulk_inputs(p1), out_fail, config=cfg, llm_client=cli_f, gate=gate, telemetry=tel_f, on_progress=lambda _: None
+        )
+        assert res_f["outcomes"]["reviews_done"] == 0
+        assert res_f["outcomes"]["reviews_failed"] == 1
+        assert res_f["outcomes"]["review_fallbacks"] == 0
+        await cli_f.close()
+        await cli.close()
+
+    asyncio.run(_run())
+
+
+def test_p1_3_upper_bound_margin_and_missing_cached_no_rewarm_loop():
+    """P1-3: Non-top tiers enforce `-64` upper-bound safety margin (promoting Y=12,260 from T6144 to T7168),
+    and `cached_tokens=None` never increments `consecutive_misses` or triggers repeated init_warmup.
+    """
+    tok = yb.LocalV41Tokenizer(yb._BUNDLED_V41_TOKENIZER)
+    assert tok.available
+
+    async def _run():
+        gate = AdaptiveConcurrencyGate(start_limit=2, min_limit=1, max_limit=2)
+        tel = yb.BaseCostTelemetry(yb.Pricing())
+        cli = yb.YiciyuanBaseClient(
+            model=yb.DEFAULT_MODEL,
+            base_url=yb.DEFAULT_URL,
+            api_key="dummy",
+            gate=gate,
+            telemetry=tel,
+            cost_telemetry=tel,
+            strategy="spec",
+            reasoning_effort="high",
+            review_reasoning_effort="low",
+            warmup_delay_s=0.0,
+            init_warmup_pings=1,
+            tokenizer=tok,
+        )
+        doc_sys = _build_doc_system(ask_published=True, ask_domain=True, language="zh")
+        doc_sys += "\n\nRespond with only a JSON object that matches this JSON schema:\n" + json.dumps(
+            _ReadOut.model_json_schema(), separators=(",", ":")
+        )
+        tiers = cli._build_tiers(doc_sys, "formation", "high")
+        # Construct prompt whose Y on T6144 sits inside (2*6144 - 64, 2*6144] = (12224, 12288]
+        base_chunk = "Empirical benchmark sentence showing clear trade-off across latency budgets. "
+        lo, hi = 100, 900
+        while lo < hi:
+            mid = (lo + hi) // 2
+            y = cli._measure_full_tokens(tiers[0].system_text, base_chunk * mid, "high")
+            if y >= 12240:
+                hi = mid
+            else:
+                lo = mid + 1
+        edge_prompt = base_chunk * lo
+        y_on_t6 = cli._measure_full_tokens(tiers[0].system_text, edge_prompt, "high")
+        assert 2 * 6144 - 64 < y_on_t6 <= 2 * 6144
+        chosen, _, ok = cli._select_tier(tiers, edge_prompt, "high")
+        assert chosen.target_1024 == 7168 and ok is True
+
+        # Now send 9 formal calls returning cached_tokens=None -> MUST trigger init_warmup ONLY ONCE!
+        warm_calls = 0
+
+        async def missing_cache_create(**kwargs):
+            nonlocal warm_calls
+            if kwargs["max_tokens"] == 1:
+                warm_calls += 1
+                return _make_stream("", prompt_tokens=6375, cached_tokens=0, out_tokens=1, reasoning_tokens=1)
+            return _make_stream('{"ok": true}', prompt_tokens=9200, cached_tokens=None, out_tokens=200, reasoning_tokens=100)
+
+        cli._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=missing_cache_create)))
+        norm_prompt = "Standard experimental observation text. " * 400
+        for _ in range(9):
+            text, _, err = await cli._complete_with_retries(norm_prompt, doc_sys, stage="formation")
+            assert err is None and text == '{"ok": true}'
+        assert warm_calls == 1
+        assert all(st.consecutive_misses == 0 for st in cli._tier_states.values())
+        await cli.close()
+
+    asyncio.run(_run())
+    tok.close()
+
+
+def test_p2_1_base2_miss_attribution_cold_low_cache_short_input(tmp_path):
+    """P2-1: BaseCostTelemetry must classify base2 misses into base2_cold / base2_low_cache /
+    base2_short_input and record `is_base` + `miss_reason` in cost-events.jsonl.
+    """
+    ev_path = tmp_path / "cost-events.jsonl"
+    tel = yb.BaseCostTelemetry(yb.Pricing(), events_path=ev_path, run_id="r-miss")
+    tel.record_call("formation", inp=8500, cached=5120, out=1000, reasoning=600)   # base hit
+    tel.record_call("formation", inp=8500, cached=0, out=1000, reasoning=600)      # base2_cold
+    tel.record_call("formation", inp=8500, cached=4096, out=1000, reasoning=600)   # base2_low_cache
+    tel.record_call("formation", inp=6500, cached=6144, out=1000, reasoning=600)   # base2_short_input
+    tel.record_call("formation", inp=8500, cached=None, out=1000, reasoning=600)   # unknown
+    tel.close()
+
+    rep = tel.report()["stages"]["formation"]
+    assert rep["base_hits"] == 1
+    assert rep["base2_misses"] == 3
+    assert rep["base2_cold"] == 1
+    assert rep["base2_low_cache"] == 1
+    assert rep["base2_short_input"] == 1
+    assert rep["unknown"] == 1
+
+    events = [json.loads(l) for l in ev_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert [(e["is_base"], e["miss_reason"]) for e in events] == [
+        (True, None),
+        (False, "base2_cold"),
+        (False, "base2_low_cache"),
+        (False, "base2_short_input"),
+        (False, "unknown"),
+    ]
+
+
+def test_p2_2_zero_dep_fallback_lower_bound_promotes_short_prompt_to_t7168():
+    """P2-2: Without exact tokenizer, a short prompt whose upper estimate > 7064 but real V4.1
+    tokens < 7000 must be promoted from T6144 to T7168 via conservative lower-bound check.
+    """
+    tok = yb.LocalV41Tokenizer(yb._BUNDLED_V41_TOKENIZER)
+    assert tok.available
+    gate = AdaptiveConcurrencyGate(start_limit=1, min_limit=1, max_limit=1)
+    tel = yb.BaseCostTelemetry(yb.Pricing())
+    cli_est = yb.YiciyuanBaseClient(
+        model=yb.DEFAULT_MODEL,
+        base_url=yb.DEFAULT_URL,
+        api_key="dummy",
+        gate=gate,
+        telemetry=tel,
+        cost_telemetry=tel,
+        strategy="spec",
+        reasoning_effort="high",
+        tokenizer=None,
+    )
+    cli_exact = yb.YiciyuanBaseClient(
+        model=yb.DEFAULT_MODEL,
+        base_url=yb.DEFAULT_URL,
+        api_key="dummy",
+        gate=gate,
+        telemetry=tel,
+        cost_telemetry=tel,
+        strategy="spec",
+        reasoning_effort="high",
+        tokenizer=tok,
+    )
+    doc_sys = _build_doc_system(ask_published=True, ask_domain=True, language="zh")
+    doc_sys += "\n\nRespond with only a JSON object that matches this JSON schema:\n" + json.dumps(
+        _ReadOut.model_json_schema(), separators=(",", ":")
+    )
+    tiers_est = cli_est._build_tiers(doc_sys, "formation", "high")
+    tiers_exact = cli_exact._build_tiers(doc_sys, "formation", "high")
+
+    # 1) Short English prompt where upper estimate >= 7064 on T6144 yet real V4.1 tokens < 7000
+    short_en = "Empirical evaluation demonstrates stable throughput under load. " * 60
+    assert cli_est._measure_full_tokens(tiers_est[0].system_text, short_en, "high") >= 7064
+    assert cli_exact._measure_full_tokens(tiers_exact[0].system_text, short_en, "high") < 7000
+    chosen_en, _, ok_en = cli_est._select_tier(tiers_est, short_en, "high")
+    assert chosen_en.target_1024 == 7168 and ok_en is True
+
+    # 2) Short Chinese prompt where upper estimate >= 7064 on T6144 yet real V4.1 tokens < 7000
+    short_zh = "实验表明该方法在跨数据集迁移任务上显著优于基线模型，同时降低了推理显存开销。" * 25
+    assert cli_est._measure_full_tokens(tiers_est[0].system_text, short_zh, "high") >= 7064
+    assert cli_exact._measure_full_tokens(tiers_exact[0].system_text, short_zh, "high") < 7000
+    chosen_zh, _, ok_zh = cli_est._select_tier(tiers_est, short_zh, "high")
+    assert chosen_zh.target_1024 == 7168 and ok_zh is True
+
+    # 3) Normal ~2,000-token English window must still stay on T6144 (no unnecessary over-promotion)
+    normal_en = "Empirical evaluation demonstrates stable throughput under load. " * 200
+    chosen_norm, _, ok_norm = cli_est._select_tier(tiers_est, normal_en, "high")
+    assert chosen_norm.target_1024 == 6144 and ok_norm is True
+    asyncio.run(cli_est.close())
+    asyncio.run(cli_exact.close())
+    tok.close()
+
+
+def test_p2_3_failed_warmup_sets_backoff_preventing_serial_stampede():
+    """P2-3: When all init_warmup pings fail, queued waiters must observe backoff and NOT fire
+    repeated serial init_warmup waves.
+    """
+    async def _run():
+        gate = AdaptiveConcurrencyGate(start_limit=6, min_limit=1, max_limit=6)
+        tel = yb.BaseCostTelemetry(yb.Pricing())
+        cli = yb.YiciyuanBaseClient(
+            model=yb.DEFAULT_MODEL,
+            base_url=yb.DEFAULT_URL,
+            api_key="dummy",
+            gate=gate,
+            telemetry=tel,
+            cost_telemetry=tel,
+            strategy="spec",
+            reasoning_effort="high",
+            warmup_delay_s=0.0,
+            warm_fail_backoff_s=30.0,
+            init_warmup_pings=2,
+            max_retries=0,
+            tokenizer=None,
+        )
+        warm_attempts = 0
+
+        async def fail_warm_ok_formal(**kwargs):
+            nonlocal warm_attempts
+            if kwargs["max_tokens"] == 1:
+                warm_attempts += 1
+                # Return non-retryable 400 or missing usage after 1st try
+                raise ValueError("simulated non-retryable warmup failure")
+            return _make_stream('{"ok": true}', prompt_tokens=9200, cached_tokens=0, out_tokens=100, reasoning_tokens=50)
+
+        cli._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fail_warm_ok_formal)))
+        doc_sys = _build_doc_system(ask_published=True, ask_domain=True, language="zh")
+        doc_sys += "\n\nRespond with only a JSON object that matches this JSON schema:\n" + json.dumps(
+            _ReadOut.model_json_schema(), separators=(",", ":")
+        )
+        res = await asyncio.gather(
+            *(cli._complete_with_retries(f"window {i} " * 450, doc_sys, stage="formation") for i in range(5))
+        )
+        assert all(err is None for _, _, err in res)
+        # Only the first wave (2 pings) should have fired; the other 4 waiters skipped due to backoff!
+        assert warm_attempts == 2
+        await cli.close()
+
+    asyncio.run(_run())
+
+
+def test_p2_4_warmup_p_min_respects_custom_min_base_cached():
+    """P2-4: Opt-in `warmup` strategy must derive its minimum prefix floor from `min_base_cached`
+    instead of hardcoding `5120` over an explicit lower threshold.
+    """
+    tok = yb.LocalV41Tokenizer(yb._BUNDLED_V41_TOKENIZER)
+    assert tok.available
+
+    async def _run():
+        gate = AdaptiveConcurrencyGate(start_limit=2, min_limit=1, max_limit=2)
+        tel = yb.BaseCostTelemetry(yb.Pricing(min_base_input=4000, min_base_cached=3072))
+        cli = yb.YiciyuanBaseClient(
+            model=yb.DEFAULT_MODEL,
+            base_url=yb.DEFAULT_URL,
+            api_key="dummy",
+            gate=gate,
+            telemetry=tel,
+            cost_telemetry=tel,
+            strategy="warmup",
+            reasoning_effort="high",
+            warmup_delay_s=0.0,
+            tokenizer=tok,
+        )
+        warm_lens: list[int] = []
+
+        async def fake_create(**kwargs):
+            if kwargs["max_tokens"] == 1:
+                ids = tok.encode_ids(kwargs["messages"], effort="high")
+                warm_lens.append(len(ids))
+                return _make_stream("", prompt_tokens=len(ids), cached_tokens=0, out_tokens=1, reasoning_tokens=1)
+            return _make_stream('{"ok": true}', prompt_tokens=5600, cached_tokens=3072, out_tokens=200, reasoning_tokens=100)
+
+        cli._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)))
+        orig_sys = _build_doc_system(ask_published=False, ask_domain=True, language="zh")
+        orig_sys += "\n\nRespond with only a JSON object that matches this JSON schema:\n" + json.dumps(
+            _ReadOut.model_json_schema(), separators=(",", ":")
+        )
+        # Prompt around ~5,500 tokens: under min_base_cached=3072, warmup targets 3,072 (~3,074), NOT 5,120!
+        text, _, err = await cli._complete_with_retries("Experimental observation text. " * 600, orig_sys, stage="formation")
+        assert err is None and text == '{"ok": true}'
+        assert len(warm_lens) == 1 and 3072 <= warm_lens[0] < 4096
+        await cli.close()
+
+    asyncio.run(_run())
+    tok.close()

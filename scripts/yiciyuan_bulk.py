@@ -1,12 +1,17 @@
 """Bulk extraction & review runner for yiciyuan.one (`deepseek-v4.1-flash`, `国产大模型`).
 
-Key defaults empirically validated via 18-paper 3-arm paired benchmark + blind quality audit:
-1. `--strategy warmup` (default): zero prompt modification + exact bundled DeepSeek-V4.1
-   per-window prefix warmup `P = max(3072, ceil_1024(Y / 2))` (`max_tokens=1`, wait `2.0s`),
-   delivering the lowest cost per blind-qualified experience unit.
-   (`--strategy static` and `--strategy cascade` remain available as explicit opt-in flags.)
-2. Extraction `high` + Review `low` (`--review-reasoning-effort low` default): cuts review
-   cost by ~27% and speeds review by 1.36x with near-zero bias (MAE 0.236 on 45 paired units).
+v2.0.0 defaults empirically validated against 2026-12-14 dual-threshold dynamic billing
+(`input >= 7,000` AND `cached_tokens >= 5,000`, `base: $0.12/$0.09/$0.48`, `base2: $0.48/$1.44`
+per 1M after 0.06x group multiplier) and multi-pool KV-cache load balancing:
+1. `--strategy spec` (default): 100% verbatim original prompt + zero-example strict
+   anti-hallucination & evidence-grounding specification aligned into 3 nested shared tiers
+   (`T6144 / T7168 / T8192` for extraction, `T6144 / T7168` for review). Eliminates per-window
+   warmup waste, keeps all disjoint upstream pools hot simultaneously (`95%–99%` steady-state
+   `base`), and matches unmodified `orig_high` blind `>=3.5` pass rate (`79.2%`) at the lowest
+   cost per qualified unit (`$0.00289/unit >=3.5`, `$0.00611/unit >=4.0`).
+   (`--strategy warmup`, `static`, and `cascade` remain available as explicit opt-in flags.)
+2. Extraction `high` + Review `low` (`--review-reasoning-effort low` default): preserves top
+   extraction quality while cutting review cost and latency with `91.7%` `>=3.5` agreement.
 3. Decentralized multi-student adaptive concurrency (`YiciyuanAdaptiveGate`, default
    `--start-concurrency 6 --min-concurrency 2 --max-concurrency 170`): gentle slow-start
    prevents launch collisions, real TTFE early warning + 429 calm hold prevents thrashing.
@@ -59,9 +64,12 @@ from agentexp.bulk import (  # noqa: E402
 from agentexp.formation.document import _DOMAIN_HELP, _PUBLISHED_HELP  # noqa: E402
 from agentexp.llm.openai_compat import _extract_usage_details  # noqa: E402
 
+KIT_VERSION = "2.0.0"
 DEFAULT_URL = "https://yiciyuan.one/v1"
 DEFAULT_MODEL = "deepseek-v4.1-flash"
-Strategy = Literal["static", "cascade", "warmup"]
+BASE_MIN_INPUT_TOKENS = 7000
+BASE_MIN_CACHED_TOKENS = 5000
+Strategy = Literal["spec", "static", "cascade", "warmup"]
 
 
 def note(message: str) -> None:
@@ -491,6 +499,159 @@ _REV_SEC_CAL_3 = """
 
 
 # ================================================================================================
+# Zero-Example Strict Anti-Hallucination & Grounding Specification Modules (v2.0.0 `--strategy spec`)
+# Nested strict prefixes: T6144 ⊂ T7168 ⊂ T8192 (zero synthetic positive examples, zero random noise).
+# ================================================================================================
+
+_EXT_SPEC_T6144 = """
+
+## 严格证据忠实度、原子性与字段核验规范（零范例、零外推硬约束）
+
+本规范完全服从上方核心抽取指令与 JSON Schema，**不包含任何虚构领域范例，绝不引导超出原文段落的外推**。以下条款仅用于把关每条候选经验的证据溯源、可执行性、适用边界、机理独立性与自包含表达；任一条款未满足时必须删改或直接放弃该条，宁缺毋滥。
+
+### 一、证据忠实度硬红线（`evidential_support` 防幻觉核查）
+1. **逐项溯源原则**：`text`、`steps`、`analysis`、`decision_guide`、`when`、`conditions` 与 `scope` 中的每一项事实断言——包括所有数值、百分比、倍数、阈值、超参数方向、复杂度判断、对比优劣关系、因果机制、适用前提与失效排除条件——都必须能在当前条目 `evidence_spans` 所列段落的明文表述中找到直接依据。
+2. **禁止无依据全称化**：若原文仅在特定数据集、模型规模、硬件配置、查询分布或实验设定下观察到某现象，绝不可在 `text` 或 `analysis` 中擅自拔高为“始终有效”“普遍优于所有基线”“适用于全部大语言模型任务”等全称结论；必须如实收窄主张并在 `conditions` 与 `scope` 中写明限定背景。
+3. **禁止编造数值与对照基线**：严禁为了显得“具体”而自行补造原文未出现的阈值、比例、延迟数字、显存数值或对照方法名称（例如原文仅定性说“较高阈值时开销上升”，绝不可擅自写成“阈值 > 0.3 时开销翻倍”）。原文是定性结论就保持定性表述，原文有精确条件才如实引用精确条件。
+4. **严格区分相关性与因果性**：若引用段落仅报告观测相关、经验启发或作者推测，而未做受控消融或对照实验证实因果关系，不得将其写成确定因果律；应明确表述为观测规律或注明该机理为原文推断。
+5. **禁止跨段落暗中拼凑**：不得把未列入 `evidence_spans` 的其他段落（或模型自身背景知识）中的数字、基线或失效条件混入当前条目。凡支撑主结论、权衡分支或排除条件的段落，必须完整、准确地包含在 `evidence_spans` 索引区间内。
+6. **只读锚点引用规范**：当输入包含 `<document_context>` 只读锚点时，每条经验的**核心支撑证据必须位于当前窗口 `<passages>` 内**，严禁对仅出现在 `<document_context>` 而当前窗口无核心支撑的结论单独抽取经验，也严禁把锚点文本填作 `quote`；但只要当前条目跨窗借用了 `<document_context>` 中编号段落 `[i]` 的方法定义、符号含义或任务前提，**必须将其 `[i, i]` 一并列入 `evidence_spans`**，以便下游评审完整核验。
+7. **禁止脱离证据补填 `decision_guide`**：仅当引用段落确实提供了多路径对比、参数权衡、阈值切换或回退分支时，才在 `decision_guide` 中给出清晰分支决策依据；若引用段落仅支持单一明确做法而无对照取舍，直接令 `"decision_guide": ""`，严禁凭空杜撰替代方案或运行时切换条件。
+
+### 二、逐字引文与段落编号校验（`quote` 与 `evidence_spans` 硬门禁）
+1. **原字原样摘录**：`quote` 必须是 `evidence_spans` 所覆盖某一段落内的**连续原句或原片段逐字复制**，严格保留原文大小写、标点、连字符与数字精度；严禁改写同义词、严禁修正原文语法、严禁把英文字句译成中文后填入 `quote`、严禁删去句中词句或用省略号拼接两处不相邻文字。
+2. **强支撑性选句**：`quote` 应挑选最能直接支撑该条目核心论断（而非空泛引言或章节标题）的关键原句，长度适中且不含换行截断；确保下游程序做子串匹配校验时能在对应编号段落中精确命中。
+3. **区间紧致准确**：`evidence_spans` 中至少有一段核心支撑区间落在当前窗口 `<passages>` 编号范围内；若跨窗借用了 `<document_context>` 编号段落 `[i]` 的方法定义或符号说明，须一并附带 `[i, i]`（禁止仅引用锚点而无当前窗核心段落），同时保持区间紧致，不把无关正文粗暴塞入 `evidence_spans`。
+
+### 三、可执行性与去摘要化校验（`actionability` 硬门禁）
+1. **拒绝论文摘要型条目**：凡属于“本文研究了 X 问题、提出了 Y 框架，并在多个公开基准上取得领先性能”之类只复述论文贡献而非指导行动的条目，一律剔除。
+2. **明确动作与核验信号**：每条 `lesson` 的 `text` 必须清晰回答“**做什么 / 避免做什么 / 按什么可观测信号调整什么**”；每条 `procedure` 的 `steps` 必须按真实先后顺序写清每步输入、动作与产出，并在 `preconditions` 和 `termination` 中给出可核查的启动前提与终止判据。
+3. **避坑与纠偏类经验规范**：当原文揭示某常见做法的失败模式、评测陷阱、数据泄露、训练不稳定或性能退化时，明确写出触发该故障的可观测征兆、应禁止或替换的做法以及替代方向（仅限原文支持的替代方向），并在 `types` 中准确标记 `"failure"` 或 `"corrective"`。
+4. **允许诚实返回空集**：遇到仅含摘要引言、符号表、致谢、伦理声明、纯定理符号罗列或缺乏可落地实证结论的窗口时，直接返回 `"lessons": [], "procedures": []` 是完全规范的行为，绝不为凑数而生成低价值条目。
+
+### 四、适用条件与实验范围分离规范（`applicability` 与 `scope` 硬门禁）
+1. **五类 `conditions[].kind` 选用标准**：
+   - `task`：任务形态、输入输出结构、数据分布特征（如长尾类别倾斜、多跳检索、存在多分支候选、需要严格格式校验等）；
+   - `environment`：运行环境、硬件资源、网络拓扑、延迟/内存预算或部署约束（如显存受限、跨节点高延迟通信、离线批处理允许额外预处理等）；
+   - `tool`：算法组件、索引结构、框架能力或底层接口特性（如支持异步梯度归约、可获取首排相关性得分、具备覆盖率插桩工具等）；
+   - `permission`：权限、安全边界、外部写入/工具调用限制或只读访问约束；
+   - `executor`：执行主体能力边界（如无人工实时介入的自动化代理、无状态批处理执行器等）。
+2. **必备条件与排除条件区分**：
+   - `excludes: false` 表示适用前提；只有缺少该前提就根本无法实施或结论明显不成立的条件才标 `essential: true`，辅助增强条件标 `essential: false`。
+   - `excludes: true` 表示失效或不应采用该经验的边界；**只要引用段落明确指出某方法在特定条件下收益消失、反而变慢/变差或被更简单基线反超，必须写出对应的 `excludes: true` 条目**，不得漏写。
+3. **禁止多分支规则被单分支条件锁死**：如果某条经验本身是“条件 A 下用方案一，条件 B 下用方案二”的双分支权衡规则，绝不可把“条件 A”写进 `essential: true` 的必备前提中；`conditions` 只保留两分支共同依赖的上位前提。
+4. **严禁将偶然实验绑定写入 `conditions`**：论文具体使用的数据集名、年份基准、代码仓库名、开源库版本号、作者特定模型代号只应如实写入 `scope` 字段，绝不可写进 `conditions`（除非引用段落证明该规律从机制上严格依赖该特定协议或硬件指令集）。
+5. **拒绝不可核查的空洞条件**：禁止出现“在相关任务中”“效果不好时”“系统复杂时”“内部表征偏移过大时”等代理在执行前无法客观判定的模糊表述；所有条件必须可观察、可检查。
+
+### 五、完全自包含与中文表达规范（`generality` 与语言纯度硬门禁）
+1. **彻底清除论文内指代**：除逐字摘录的 `quote` 外，`title`、`task`、`text`、`name`、`description`、`steps`、`preconditions`、`termination`、`analysis`、`decision_guide`、`when`、`conditions[].statement` 与 `scope` 中，**严禁**出现“本文”“作者”“本研究”“该方法”“本方法”“所提方法”“我们的模型”“上述方法”“原文”“表 1/2/3”“图 1/2/3”“第 X 节”“附录”等脱离原文就失去指代的词句。
+2. **功能性展开自造术语与符号**：论文自造的方法缩写、模块简称或裸数学符号（如 `λ`、`τ`、`k`、`α`、`M-Gate` 等）不得原样裸露在主指令中；必须在同条目内展开为清晰的功能性中文描述（例如将裸符号写成“温度缩放系数 τ”或“稀疏正则权重 λ”），确保从未读过该论文的代理也能无歧义理解。
+3. **全字段规范简体中文（`domain` 与 `quote` 豁免英文）**：`domain` 必须严格遵循上方要求的英文 `<L1> / <L2>` 分类格式（严禁翻译为中文），`quote` 严格保持原文语言逐字摘录；除这两项及业内公认专有名词/算法/标准缩写（如 LLM、BM25、HNSW、NDCG、LoRA、FP16、GPU、CPU、SQL、JSON、API、RAG、AllReduce、OOM）外，其余全部文本字段必须使用自然、准确、简洁的**简体中文**，禁止大段英文直贴或中英夹杂翻译腔。
+4. **结构化标题与任务命名**：`title` 控制在 12–28 个汉字内，直接概括“做什么/避什么坑”，不以论文题目充数；`task` 概括可跨论文复用的通用工程/科研任务类型，便于后续按任务检索聚合。
+
+### 六、机理独立性、原子性与类型边界核查（`reasoning` 与 Schema 一致性）
+1. **`analysis` 禁止复述 `text`**：`analysis` 必须解释**为什么**该做法有效、为什么反例会失败、或底层计算/统计/系统/信息论权衡机理（例如通信启动开销 vs 带宽利用率、偏差-方差权衡、先验分布偏移、注意力稀释等），严禁把 `text` 换个语序再写一遍。
+2. **一题一条的原子性原则**：每条经验只封装一个独立可复用的核心原则或完整流程；不要把两个正交无关的调参/工程发现硬塞进同一条导致触发情境混乱，也不要把同一窗口内围绕同一核心机制的重复论述拆成措辞雷同的多条。
+3. **`lessons` 与 `procedures` 严格分流**：
+   - 有明确先后步骤序列、前置条件与终止判据的多步工作流 → 放入 `procedures`，绝不在 `lessons` 中再重复写一条相同内容；
+   - 决策原则、对比结论、参数权衡、避坑警示、根因排查法则 → 放入 `lessons`。
+4. **枚举字段精确约束**：
+   - `types` 仅从 `["success", "failure", "comparative", "corrective"]` 中按实际证据精准勾选 1–2 项，禁止盲目全选；
+   - `granularity` 严格按适用层级选填 `task`（整项任务/架构策略）、`subtask`（子模块/阶段决策）或 `step`（具体单步操作/校验细节）；
+   - `published` 仅当系统提示要求识别且文档明文给出发表年份/日期时填写，无法确认一律留空字符串 `""`；
+   - 严格输出单个合法 JSON 对象，禁止在 JSON 外附加开场白、总结语或多余 Markdown 说明。
+
+### 七、输出前 12 项终审清单（逐条静默过检）
+- [1] 每条的每个数字、阈值、比较对象、因果方向和排除条件是否都能在 `evidence_spans` 原文逐字核实？
+- [2] `quote` 是否是从所标段落逐字复制的连续原片段、未做改写或跨句拼接？
+- [3] 是否已删去全部“本文/该方法/表中/图中/作者”及未定义的自造缩写和裸符号？
+- [4] 是否已把论文特定数据集、基准名与模型版本从 `conditions` 移入 `scope`？
+- [5] 原文提到的失效条件、开销代价或反超基线是否已如实写入 `excludes: true`？
+- [6] 双分支权衡规则是否避免把其中单一分支误设为 `essential: true`？
+- [7] `analysis` 是否真正解释了机理而非复述 `text`？
+- [8] 原文无多路径对比时，`decision_guide` 是否如实留空而非编造权衡？
+- [9] 全部中文 prose 字段是否均为自然简体中文、无英文大段残留（同时保留 `domain` 英文 `<L1> / <L2>` 格式与 `quote` 逐字原串）？
+- [10] 总条数是否不超过窗口配额，未编造脱离当前窗的核心结论，且 JSON 结构完全符合 Schema？
+- [11] 是否已确认每条的核心支撑区间落在当前窗口 `<passages>` 内、跨窗借用 `<document_context>` 编号段落 `[i]` 定义时已附带 `[i, i]`，且未引用已剔除的致谢或参考文献段落？
+- [12] 若当前窗口无可验证的通用实践结论，是否果断输出空列表 `lessons: []`、`procedures: []` 而非硬凑低质量摘要？"""
+
+_EXT_SPEC_T7168_EXT = """
+
+### 八、长窗口、复杂实验表与消融段落专项核查规范
+当单个抽取窗口包含较长方法推导、多组消融实验表、跨基准对比或复杂系统实现细节时，额外执行以下 11 条核验以保持高证据精度与低冗余：
+1. **消融归因防混杂原则**：当实验表同时改变了多个因素（例如同时更改模型结构、训练步数、数据量或学习率调度）时，严禁把整体指标增益归因于单一组件；仅在原文给出严格控制变量的消融对比时，才可陈述单组件的独立收益，否则必须把共存变量或预算差异写进 `conditions` 与 `scope`。
+2. **多表数据一致与边界诚实**：面对多数据集汇总表时，若某方法在多数数据集提升、但在特定子集或指标上持平或下降，严禁只挑最好看的一行宣称“全面提升”；必须在 `text`、`analysis` 或排除条件中如实反映异质性与失效子集。
+3. **区分主方法策略与工程实现细节**：优先抽取具有跨任务迁移价值的核心机制选择、失败归因、评测避坑与系统权衡；对仅服务于该论文特定公式记号或一次性数据预处理脚本的琐碎细节，如无通用复用价值应直接略过，把窗口配额留给最具含金量的可迁移经验。
+4. **跨段证据整合而不越界**：若同一机制的“做法描述”在前半段、“消融与失效边界”在后半段，应合并为一条完整经验并在 `evidence_spans` 中同时列出两段编号（如 `[[4, 5], [14, 15]]`），切勿拆成一条缺证据的做法和一条缺上下文的结论；同时确认 `quote` 严格取自其中一段的连续原文。
+5. **负结果与零收益发现同等重视**：若原文受控实验证明某常见启发式、复杂模块或更重计算预算在特定设定下并无显著收益、甚至引入额外延迟或过拟合，这类高信度负结果是非常有价值的 `failure` / `comparative` 经验，应如实保留其实验边界与机理分析。
+6. **长文本下的紧凑输出纪律**：长窗口并不意味着要拉长每条文字或硬凑满配额；保持每条 `text` 精炼直接、`analysis` 直击机理、`conditions` 精简可核查，避免为了覆盖全部段落而堆砌低信度或彼此重叠的条目。
+7. **表格与图注的忠实转述规则**：当窗口包含由 Markdown 或文本解析出的实验表格与图注时，务必先核对行列标题、指标方向（越高越好如准确率/NDCG 还是越低越好如延迟/困惑度/误差）及单位量纲，再抽取对比结论；严禁把表格中某一子列或次优配置张冠李戴为主方法结果，也严禁在缺少置信区间或重复试验说明时自行声称“统计显著”。
+8. **基线公平性与实验预算核查**：阅读对比段落时，重点留意主方法与基线是否在模型参数量、训练数据规模、推理计算预算、上下文长度或外部工具访问权限上存在不对称；若原文明确指出某优势依赖额外检索、二次重排或更长推理链，必须在 `conditions` 与 `analysis` 中如实交代该额外资源前提。
+9. **超参数与敏感性规律提炼标准**：仅当原文通过系统敏感性分析（多档取值曲线或明确消融）展示了某参数调节方向与权衡拐点时，才将其提炼为可迁移的调参经验；若原文只在一句实验设置中顺手报告“本文设 learning rate = 1e-4, batch size = 32”而未分析为何这样选或变化后果，**严禁**将其包装成通用经验条目。
+10. **多阶段流水线的阶段归属清晰化**：对于包含预处理、检索/召回、重排、生成、校验、蒸馏或微调等多阶段的复合系统论文，每条经验必须在 `task`、`when` 与 `conditions` 中精准锚定其所属流水线阶段与前后置接口依赖，避免下游代理把离线训练阶段策略误用到在线推理阶段，或把初筛阶段规则误用到精排阶段。
+11. **理论推导与实证边界的诚实区分**：若窗口包含数学定理、复杂度上界或收敛性证明，只抽取其中能转化为明确工程选型或算法避坑的结论，并把定理成立所依赖的关键数学假设（如独立同分布、凸性、Lipschitz 连续性、低秩结构、稀疏度前提）原原本本写入 `conditions`，严禁隐去前提把有条件结论写成无条件法则；若无实证验证则显式标注为理论边界，避免误导下游将其视为线上实测结论。"""
+
+_EXT_SPEC_T8192_EXT = """
+
+### 九、超长综合窗口与系统架构文档专项核查规范
+当窗口接近最大输入预算（包含多阶段流水线设计、大规模系统评测、安全/鲁棒性对抗实验或长篇工程复盘）时，额外遵循以下 11 条高阶校验原则：
+1. **端到端指标与局部指标分离**：若原文同时报告离线代理指标（如困惑度、召回率、单步吞吐）与端到端目标指标（如任务成功率、P99 尾延迟、单位合格产出成本），必须严格区分二者并按原文实证指明代理指标与端到端表现一致或背离的条件，禁止将局部指标改善直接等同于端到端收益。
+2. **规模敏感性与资源拐点精确限定**：对于依赖批次大小、并发度、参数量、上下文长度或硬件互联带宽的系统结论，必须如实注明原文观测到拐点或饱和区间的结构性前提（如高延迟跨机网络、长序列显存瓶颈、共享网关并发上限），避免把小规模或离线单机结论误推广到大规模在线并发场景。
+3. **评测协议与防泄露严谨性**：凡涉及数据集切分、重采样、阈值校准、盲评对照或离线/在线一致性校验的经验，必须准确指出操作应作用于训练集、验证集还是测试集，以及误用后导致指标失真的统计机理（如先验偏移、数据泄露、多重比较偏差）。
+4. **多约束冲突时的优先级表述**：当原文讨论质量、延迟、吞吐、显存与成本之间的多目标权衡时，仅按原文实证说明哪个约束在何种条件下成为主导瓶颈，不凭主观工程直觉补充原文未验证的排序或默认值。
+5. **安全、容错与边界条件完备性**：对涉及不可信外部输入隔离、幂等重试、断点恢复、异常脱敏或降级熔断的工程经验，必须写清故障触发条件、保护动作边界与已知局限（例如某防护措施不能替代底层权限校验），禁止夸大单一防线的完备性。
+6. **最终一致性复核**：在超长窗口输出完毕前，再次核对全部 `evidence_spans` 索引未越界（核心段落在当前窗内，借用锚点定义时附带 `[i, i]`）、全部 `quote` 均为逐字原串、`domain` 严格保持英文 `<L1> / <L2>` 且中文 prose 字段无大段英文或论文指代词，JSON 括号、转义与字段类型完全合法。
+7. **长上下文中的指代漂移防线**：超长文档跨越多页后，同一术语常在方法节与实验节出现简称、别名或变体；在写入 `text` 与 `analysis` 前，务必回查对应 `evidence_spans` 确认该变体指代的确实是同一机制组件，严禁将消融变体名（如 `-w/o X`、`Variant-B`）与主架构混为一谈，并在输出中统一还原为清晰的功能性中文描述。
+8. **部署环境与离线基准的鸿沟核查**：系统类与代理类长文常同时包含离线静态基准测试与线上/真实环境部署观察；抽取经验时必须明确标示该结论是离线回放验证还是在线真实负载验证，并保留原文指出的线上特有瓶颈（如尾延迟抖动、缓存冷启动、多租户并发争抢、API 限流退避、长尾输入截断），防止把静态离线结论盲目套用到高并发生产系统。
+9. **失败恢复与部分完成场景的语义精确性**：涉及长任务调度、批处理流水线、分布式容错或检查点恢复的段落，务必分清“完全成功”“部分成功可续跑”“不可恢复失败”与“未开始跳过”四类状态的处理原则；若原文强调原子落盘、幂等去重或按子任务粒度保存进度，必须在 `steps` 或 `text` 中忠实保留触发条件与恢复不变量，不可模糊概括为“做好断点续跑”。
+10. **信息密度优先于覆盖广度**：在 8K+ 前缀的超长输入窗口中，面对几十个段落切忌面面俱到地把每个小节都强行压缩成一条平庸经验；应先通览全窗筛选出证据最扎实、机理最清晰、跨项目复用价值最高的若干核心发现，集中证据索引将其打磨到 4 分以上水准，宁可少输出 2 条，也不放行任何证据薄弱或含糊不清的凑数条目。
+11. **JSON 转义与长输出防截断纪律**：生成多条结构化经验时，务必保证每个字段语言精炼、不堆砌重复修饰语，避免无效冗长导致输出逼近上限或破坏末尾 JSON 闭合；严格正确转义中文引号内的双引号与反斜杠，确保输出一次通过确定性 JSON 与 Pydantic Schema 校验，不因格式错误触发多余重试。"""
+
+_REV_SEC_CAL_4 = """
+
+## Detailed Scoring Calibration Guide (Part 4: Extended Boundary Audit & Consistency Rules)
+Apply these additional precision checks uniformly to every item in the batch so scores remain strictly calibrated under `RUBRIC=3` without drift:
+
+### Calibration Principle 1 — Numeric & Metric Fidelity Check (`evidential_support`)
+- Verify every number, percentage, speedup factor, threshold, dataset size, and comparison direction in `text`, `analysis`, `decision_guide`, `when`, and `conditions` directly against `<evidence>`.
+- A single invented threshold, fabricated baseline name, or ungrounded quantitative speedup drops `evidential_support` to **2** even if the qualitative direction is plausible.
+- Leaving `decision_guide` empty when `<evidence>` supports only one clear path without alternatives is **strictly compliant** and must NEVER be penalized under `evidential_support` or `reasoning`.
+
+### Calibration Principle 2 — Actionability vs Summary Boundary (`actionability`)
+- Distinguish genuine actionable decision rules (observable trigger + concrete action/check) from descriptive paper summaries ("method X improves metric Y on benchmark Z").
+- Pure descriptive summaries with no actionable guidance cap `actionability` at **2**.
+- Actionable rules that state what to do but omit observable verification signals or concrete decision inputs when `<evidence>` provides them score **3**; complete, directly executable rules score **4** (or **5** only when virtually flawless across wording, verification, and clarity).
+
+### Calibration Principle 3 — Exclusions & Scope Leakage (`applicability`)
+- Check whether `<evidence>` explicitly mentions a failure mode, overhead caveat, or condition where a simpler baseline wins. Omitting a clearly stated exclusion from `conditions` (`excludes: true`) caps `applicability` at **3** (or **2** if the unit asserts an unconditional universal rule contradicted by `<evidence>`).
+- Placing incidental study-specific dataset names, library versions, or benchmark years inside `essential: true` conditions instead of `scope` is an over-narrow applicability defect (score **3** or **2** depending on severity).
+- Locking a multi-branch if-then rule to only one branch inside `essential: true` conditions is a material defect (score **2**).
+
+### Calibration Principle 4 — Mechanism Depth vs Repetition (`reasoning`)
+- Compare `analysis` side-by-side with `text`: if `analysis` merely paraphrases `text` without explaining *why* (computational, statistical, architectural, or systems mechanism), score **2**.
+- Conflating observational correlation with established causation without flagging the causal claim as tentative drops `reasoning` (and `evidential_support`) to **2**.
+- Clear causal mechanism grounded in `<evidence>`, plus accurate trade-offs where evidenced, scores **4**.
+
+### Calibration Principle 5 — Standalone Generality & Language Consistency (`generality`)
+- Scan all non-`quote` fields for unresolved paper-bound pointers (`本文`, `作者`, `该方法`, `本方法`, `所提方法`, `表 1/2/3`, `图 1/2/3`, `第 X 节`, `this paper`, `the authors`) and undefined paper-coined acronyms or bare math symbols (`λ`, `τ`, `α`).
+- Any unresolved paper-bound pointer or undefined symbol that prevents standalone comprehension without reading the original paper caps `generality` at **2**; minor incidental source residue that does not block comprehension scores **3**; fully standalone functional expression scores **4**.
+
+### Calibration Principle 6 — Strict Batch Isolation & Rare-5 Discipline
+- Evaluate each `<item id="Uk">` strictly against its own `<evidence>` block; never carry definitions, numbers, or caveats across items `U1..Uk`.
+- Reserve score **5** for genuinely exceptional, publication-grade units with zero defects; typical strong production units should score **4**, usable units with a clear fixable gap score **3**, material defects score **2**, and invalid/ungrounded entries score **1**.
+- Always write a concrete, concise Simplified Chinese `comment` naming the specific evidence check or defect BEFORE assigning each integer `score`.
+
+### Calibration Principle 7 — Procedure vs Lesson Structural Audit
+- For `<unit form="procedure">`, check that `steps` form a genuine ordered sequence with clear actionable transitions, that `preconditions` are verifiable before execution, and that `termination` (when provided) matches `<evidence>` rather than inventing stop conditions.
+- If a procedure merely lists unordered bullet facts without sequential workflow logic, reflect that structural weakness under `actionability` (score **3** or **2**).
+- For `<unit form="lesson">`, check that the core rule is atomic (one cohesive decision principle rather than two unrelated topics glued together) and that negative warnings accurately specify the failure signal and avoidance boundary grounded in `<evidence>`.
+
+### Calibration Principle 8 — Concise, Actionable Feedback Discipline
+- Write `feedback` in 1–2 concise Simplified Chinese sentences naming the exact fixable gap (e.g., which fabricated number to remove, which missing exclusion from `<evidence>` to add, or which unresolved pointer/acronym to expand).
+- When all five criteria score **4** or **5** with no material defects, state briefly that the unit is well-grounded and ready for acceptance without inventing nitpicks."""
+
+
+# ================================================================================================
 # Exact Optional DeepSeek-V4.1 Tokenizer + Zero-Dependency Calibrated Fallback Estimator
 # ================================================================================================
 
@@ -499,14 +660,25 @@ _RE_SYM = re.compile(r"[0-9\\{}\[\]$_^=<>|/+*~]")
 
 
 def estimate_text_tokens(text: str) -> int:
-    """Conservative zero-dependency token estimator calibrated on DeepSeek-V4.1 BPE.
-    Guarantees 0% under-estimation on mixed English/Chinese/LaTeX/JSON academic papers
+    """Conservative zero-dependency upper-bound token estimator calibrated on DeepSeek-V4.1 BPE.
+    Guarantees ~0% under-estimation on mixed English/Chinese/LaTeX/JSON academic papers
     and review batches (typical est/real ~1.05x–1.25x).
     """
     cjk = len(_RE_CJK.findall(text))
     sym = len(_RE_SYM.findall(text))
     other = len(text) - cjk - sym
     return int(cjk * 0.77 + sym * 0.64 + other * 0.245) + 96
+
+
+def estimate_text_tokens_lower_bound(text: str) -> int:
+    """Conservative zero-dependency lower-bound token estimator calibrated on DeepSeek-V4.1 BPE.
+    Even dense long-word academic English (~8.5 chars/tok) and multi-char CJK phrases stay >= this
+    bound, protecting `min_base_input` floor promotion when `tok is None`.
+    """
+    cjk = len(_RE_CJK.findall(text))
+    sym = len(_RE_SYM.findall(text))
+    other = len(text) - cjk - sym
+    return int(cjk * 0.44 + sym * 0.35 + other * 0.11)
 
 
 def estimate_messages_tokens(system: str, user: str, *, thinking: bool = True) -> int:
@@ -670,17 +842,48 @@ def common_prefix_len(a: list[int], b_ids: list[int]) -> int:
 
 @dataclass(frozen=True)
 class Pricing:
-    base_in: float = 0.15
-    base_cached: float = 0.12
-    base_out: float = 0.30
-    base2_in: float = 0.375
-    base2_out: float = 0.75
+    """Verified 2026-12-14 yiciyuan.one `国产大模型` (0.06x) dynamic tier pricing (USD / 1M tokens).
+
+    Official pricing table (before 0.06x group multiplier):
+      - base : $2.00 in / $1.50 cached / $8.00 out  -> after 0.06x: $0.12 / $0.09 / $0.48
+      - base2: $8.00 in / $8.00 cached / $24.00 out -> after 0.06x: $0.48 / $0.48 / $1.44
+    Empirical dual-gate billing trigger (40/40 verified on 2026-12-14):
+      `prompt_tokens >= min_base_input (7,000)` AND `cached_tokens >= min_base_cached (5,000)`.
+    """
+
+    base_in: float = 0.12
+    base_cached: float = 0.09
+    base_out: float = 0.48
+    base2_in: float = 0.48
+    base2_out: float = 1.44
+    min_base_input: int = BASE_MIN_INPUT_TOKENS
+    min_base_cached: int = BASE_MIN_CACHED_TOKENS
+
+    def is_base_tier(self, inp: int, cached: int | None) -> bool:
+        return bool(
+            cached is not None
+            and cached >= self.min_base_cached
+            and inp >= self.min_base_input
+        )
+
+    def classify_miss(self, inp: int, cached: int | None) -> str | None:
+        """Return `None` on `base` hit, `'unknown'` on missing usage, or specific `base2` miss reason."""
+        if inp <= 0 or cached is None:
+            return "unknown"
+        if self.is_base_tier(inp, cached):
+            return None
+        if cached <= 0:
+            return "base2_cold"
+        if cached < self.min_base_cached:
+            return "base2_low_cache"
+        return "base2_short_input"
 
     def call_usd(self, inp: int, cached: int | None, out: int) -> float:
-        if cached and cached > 0:
-            uncached = max(0, inp - cached)
+        if self.is_base_tier(inp, cached):
+            c = cached or 0
+            uncached = max(0, inp - c)
             return (
-                self.base_in * uncached + self.base_cached * cached + self.base_out * out
+                self.base_in * uncached + self.base_cached * c + self.base_out * out
             ) / 1_000_000.0
         return (self.base2_in * inp + self.base2_out * out) / 1_000_000.0
 
@@ -734,20 +937,26 @@ class BaseCostTelemetry(BulkTelemetry):
         c["out"] += out
         c["reasoning"] += reasoning
         is_unknown = inp <= 0 or cached is None
+        miss_reason = self.pricing.classify_miss(inp, cached)
+        is_base = miss_reason is None
         if is_unknown:
             c["unknown"] += 1
             if failed and inp <= 0:
                 c["unmetered_errors"] += 1
             cost = self.pricing.call_usd(inp, 0, out) if inp > 0 else 0.0
-        elif cached > 0:
+        elif is_base:
             c["base_hits"] += 1
-            c["cached"] += cached
+            c["cached"] += cached or 0
             c["out_base"] += out
             cost = self.pricing.call_usd(inp, cached, out)
         else:
             c["base2_misses"] += 1
+            if miss_reason:
+                c[miss_reason] += 1
+            if cached and cached > 0:
+                c["cached"] += cached
             c["out_base2"] += out
-            cost = self.pricing.call_usd(inp, 0, out)
+            cost = self.pricing.call_usd(inp, cached, out)
         self.usd[bucket] += cost
         if self._events_fh is not None and not self._events_fh.closed:
             self._event_seq += 1
@@ -762,6 +971,8 @@ class BaseCostTelemetry(BulkTelemetry):
                 "reasoning": reasoning,
                 "failed": failed,
                 "unknown": is_unknown,
+                "is_base": is_base,
+                "miss_reason": miss_reason,
                 "est_usd": round(cost, 8),
             }
             self._events_fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
@@ -796,6 +1007,9 @@ class BaseCostTelemetry(BulkTelemetry):
                 "unmetered_errors": c["unmetered_errors"],
                 "base_hits": c["base_hits"],
                 "base2_misses": c["base2_misses"],
+                "base2_cold": c["base2_cold"],
+                "base2_low_cache": c["base2_low_cache"],
+                "base2_short_input": c["base2_short_input"],
                 "unknown": c["unknown"],
                 "base_hit_pct": pct(c["base_hits"], known),
                 "output_base_pct": pct(c["out_base"], c["out_base"] + c["out_base2"]),
@@ -815,6 +1029,8 @@ class BaseCostTelemetry(BulkTelemetry):
                 "base_out": self.pricing.base_out,
                 "base2_in": self.pricing.base2_in,
                 "base2_out": self.pricing.base2_out,
+                "min_base_input": self.pricing.min_base_input,
+                "min_base_cached": self.pricing.min_base_cached,
             },
             "total_est_usd": tot_usd,
             "total_failed_calls": tot_failed,
@@ -854,6 +1070,50 @@ class TierState:
     warm: bool = False
     last_hit_monotonic: float = 0.0
     consecutive_misses: int = 0
+    failed_backoff_until: float = 0.0
+
+
+def _single_review_calibration(sec1: str, sec2: str, sec3: str, sec4: str) -> str:
+    """Sanitize batch-only `<items>`/`"reviews"`/`U1..Uk` cues for standalone `_ReviewOut` schema."""
+    s1 = sec1.replace(
+        "to every `<item>` using ONLY its own `<evidence>`",
+        "to the unit using ONLY its own `<evidence>`",
+    )
+    s2 = re.sub(
+        r"### Final Batch Review Checklist[\s\S]*$",
+        (
+            "### Final Single-Unit Review Checklist\n"
+            '1. Return one JSON object with top-level `"scores"` (all 5 exact criterion names: '
+            "`evidential_support`, `actionability`, `applicability`, `reasoning`, `generality`) "
+            'and `"feedback"` matching the `_ReviewOut` schema.\n'
+            "2. Ground every score strictly in the unit's own `<evidence>` block.\n"
+            "3. Write each `comment` BEFORE its `score`, keep score 5 rare (strictly flawless), "
+            "and write all comments and feedback concisely in Simplified Chinese."
+        ),
+        sec2,
+    )
+    s3 = re.sub(
+        r"### Long-Batch Consistency Reminder[\s\S]*$",
+        (
+            "### Single-Unit Consistency Reminder\n"
+            "- Re-check before returning JSON that the single unit was graded strictly against its "
+            "own `<evidence>`, that top-level keys are `scores` and `feedback`, and that every "
+            "criterion `score` matches the severity stated in its `comment`.\n"
+            "- Confirm all five mandatory criteria (`evidential_support`, `actionability`, "
+            "`applicability`, `reasoning`, `generality`) appear exactly once in `scores` with "
+            "integer ratings in `[1, 5]`, concise Simplified Chinese comments preceding each rating, "
+            "and zero fabricated claims or references to non-existent peer items."
+        ),
+        sec3,
+    )
+    s3 = s3.replace("Inside a 3-item batch, `U3` cites only passage `[18]`", "A unit cites only passage `[18]`")
+    s3 = s3.replace("yet `U3`'s `analysis` cites an accuracy table mentioned in `U1`'s passage `[9]` or uses an undefined acronym `DQR` that was only defined in `U1`'s evidence.", "yet its `analysis` cites an uncited accuracy table or uses an undefined acronym `DQR` not defined in `<evidence>`.")
+    s3 = s3.replace("U3 自身证据段落", "该条目自身证据段落").replace("U3 自身证据", "该条目自身证据")
+    s4 = sec4.replace("every item in the batch", "the unit under review").replace(
+        'Evaluate each `<item id="Uk">` strictly against its own `<evidence>` block; never carry definitions, numbers, or caveats across items `U1..Uk`.',
+        "Evaluate the unit strictly against its own `<evidence>` block without importing unstated external assumptions.",
+    )
+    return s1 + s2 + s3 + s4
 
 
 _VERIFIED_SYS_TOKENS: dict[str, tuple[int, int]] = {
@@ -861,12 +1121,17 @@ _VERIFIED_SYS_TOKENS: dict[str, tuple[int, int]] = {
     "082e4fb6f923e28f": (3170, 3174),  # ext_3k
     "b782acbf89f4b6e4": (5378, 5382),  # ext_5k
     "974d59cfbabe215f": (7519, 7523),  # ext_7k
+    "696d7186f1cea090": (6367, 6371),  # ext_spec_T6144
+    "8de2a8d8345fc6f1": (7398, 7402),  # ext_spec_T7168
+    "51828146b0d72738": (8461, 8465),  # ext_spec_T8192
     "cf158f859e645f8f": (1118, 1122),  # rb_orig
     "9cbc9bbb89f75982": (3352, 3356),  # rb_3k
     "aa2b7067cd541b84": (4229, 4233),  # rb_4k
-    "a0ffeb9e1450147f": (6257, 6261),  # rb_6k
+    "a0ffeb9e1450147f": (6257, 6261),  # rb_6k / rb_spec_T6144
+    "9fe0201e001896c4": (7387, 7391),  # rb_spec_T7168
     "b091230f73acd05e": (941, 945),  # rs_orig
     "ba2446f26b8e13f7": (3175, 3179),  # rs_3k
+    "dec6746257bffd11": (7209, 7213),  # rs_spec_T7168
 }
 
 
@@ -1065,10 +1330,12 @@ class YiciyuanBaseClient(AsyncOpenAICompatClient):
     def __init__(
         self,
         *,
-        strategy: Strategy = "static",
+        strategy: Strategy = "spec",
         review_reasoning_effort: str | None | object = _INHERIT,
-        warmup_delay_s: float = 1.5,
+        warmup_delay_s: float = 2.0,
         idle_rewarm_s: float = 180.0,
+        warm_fail_backoff_s: float = 20.0,
+        init_warmup_pings: int | None = None,
         tokenizer: LocalV41Tokenizer | None = None,
         cost_telemetry: BaseCostTelemetry,
         unify_published_prompt: bool = True,
@@ -1084,6 +1351,14 @@ class YiciyuanBaseClient(AsyncOpenAICompatClient):
         )
         self.warmup_delay_s = max(0.0, warmup_delay_s)
         self.idle_rewarm_s = max(30.0, idle_rewarm_s)
+        self.warm_fail_backoff_s = max(0.0, warm_fail_backoff_s)
+        # Multi-pool startup warmup: `spec` sends 4 staggered max_tokens=1 pings once per tier
+        # to heat all disjoint upstream KV-cache pools before formal long-output calls begin.
+        self.init_warmup_pings = (
+            max(1, init_warmup_pings)
+            if init_warmup_pings is not None
+            else (4 if strategy == "spec" else 1)
+        )
         self.tok = tokenizer if (tokenizer and tokenizer.available) else None
         self.cost_tel = cost_telemetry
         self.unify_published_prompt = unify_published_prompt
@@ -1144,6 +1419,28 @@ class YiciyuanBaseClient(AsyncOpenAICompatClient):
         raw_est = estimate_messages_tokens(sys_text, user_text, thinking=bool(effort))
         return int(raw_est * self._online_ratio_scale)
 
+    def _measure_full_tokens_lower_bound(
+        self, sys_text: str, user_text: str, effort: str | None
+    ) -> int:
+        """Conservative lower-bound token count for `min_base_input` floor safety.
+
+        With exact V4.1 tokenizer returns exact token count. Under zero-dep fallback (`tok is None`),
+        `estimate_text_tokens` intentionally overestimates (~1.05x–2.2x on long-word academic English),
+        so we use script-aware `estimate_text_tokens_lower_bound` (without `+96` or upward
+        `_online_ratio_scale`) so short prompts safely promote to `T7168` rather than dipping below
+        `7,000` into `base2_short_input`.
+        """
+        if self.tok is not None:
+            return self._measure_full_tokens(sys_text, user_text, effort)
+        h = hashlib.sha256(sys_text.encode()).hexdigest()[:16]
+        if h in _VERIFIED_SYS_TOKENS:
+            sys_lb, _ = _VERIFIED_SYS_TOKENS[h]
+            if not effort:
+                sys_lb = max(0, sys_lb - 25)
+        else:
+            sys_lb = estimate_text_tokens_lower_bound(sys_text)
+        return sys_lb + estimate_text_tokens_lower_bound(user_text)
+
     def _build_tiers(self, base_sys: str, stage: str, effort: str | None) -> list[PrefixTier]:
         digest = hashlib.sha256(base_sys.encode()).hexdigest()[:12]
         cache_key = (stage, effort or "none", digest)
@@ -1153,7 +1450,40 @@ class YiciyuanBaseClient(AsyncOpenAICompatClient):
         is_batch_review = stage == "evaluation" and "<items>" in base_sys
         tiers: list[PrefixTier] = []
 
-        if self.strategy == "warmup":
+        if self.strategy == "spec":
+            # Default v2.0.0 strategy: zero-example strict anti-hallucination / RUBRIC=3 nested tiers
+            # satisfying BOTH `input >= 7,000` AND `cached >= 5,000` across multi-pool load balancing.
+            if stage == "formation":
+                s6 = base_sys + _EXT_SEC_CHECKLIST + _EXT_SPEC_T6144
+                l6, t6 = self._measure_sys_tokens(s6, effort)
+                s7 = s6 + _EXT_SPEC_T7168_EXT
+                l7, t7 = self._measure_sys_tokens(s7, effort)
+                s8 = s7 + _EXT_SPEC_T8192_EXT
+                l8, t8 = self._measure_sys_tokens(s8, effort)
+                tiers = [
+                    PrefixTier(target_1024=(l6 // 1024) * 1024, system_text=s6, sys_tokens=t6),
+                    PrefixTier(target_1024=(l7 // 1024) * 1024, system_text=s7, sys_tokens=t7),
+                    PrefixTier(target_1024=(l8 // 1024) * 1024, system_text=s8, sys_tokens=t8),
+                ]
+            elif is_batch_review:
+                r6 = base_sys + _REV_SEC_CAL_1 + _REV_SEC_CAL_2 + _REV_SEC_CAL_3
+                l6, t6 = self._measure_sys_tokens(r6, effort)
+                r7 = r6 + _REV_SEC_CAL_4
+                l7, t7 = self._measure_sys_tokens(r7, effort)
+                tiers = [
+                    PrefixTier(target_1024=(l6 // 1024) * 1024, system_text=r6, sys_tokens=t6),
+                    PrefixTier(target_1024=(l7 // 1024) * 1024, system_text=r7, sys_tokens=t7),
+                ]
+            else:
+                # Direct standalone `_ReviewOut` fallback (only used if caller bypasses batch-unified
+                # single review): sanitize batch-only `<items>`/`"reviews"`/`U1..Uk` cues!
+                cal_single = _single_review_calibration(
+                    _REV_SEC_CAL_1, _REV_SEC_CAL_2, _REV_SEC_CAL_3, _REV_SEC_CAL_4
+                )
+                r7 = base_sys + cal_single
+                l7, t7 = self._measure_sys_tokens(r7, effort)
+                tiers = [PrefixTier(target_1024=(l7 // 1024) * 1024, system_text=r7, sys_tokens=t7)]
+        elif self.strategy == "warmup":
             lcp_v, sys_t = self._measure_sys_tokens(base_sys, effort)
             tiers = [PrefixTier(target_1024=(lcp_v // 1024) * 1024, system_text=base_sys, sys_tokens=sys_t)]
         elif self.strategy == "cascade":
@@ -1345,17 +1675,54 @@ class YiciyuanBaseClient(AsyncOpenAICompatClient):
             await asyncio.sleep(1.0 * (attempt + 1))
         return None, None
 
+    def _select_tier(
+        self, tiers: list[PrefixTier], prompt: str, effort: str | None
+    ) -> tuple[PrefixTier, int, bool]:
+        """Pick the smallest tier satisfying upstream KV-cache lookup (`2 * target_1024 >= Y`)
+        and, under `spec`, the dual billing threshold (`Y >= min_base_input + 64` and `target >= min_base_cached`).
+
+        Non-top tiers reserve a `-64` token upper-bound safety margin (`yc <= 2 * target_1024 - 64`)
+        so boundary prompts near `2*T` safely promote to the next tier; the top tier still allows up
+        to `2 * target_1024`. Under `tok is None`, the lower bound uses `_measure_full_tokens_lower_bound`.
+
+        Returns `(chosen_tier, y_tokens, meets_zero_warm_base)`.
+        """
+        min_in_safe = (
+            self.cost_tel.pricing.min_base_input + 64 if self.strategy == "spec" else 0
+        )
+        min_cache = (
+            self.cost_tel.pricing.min_base_cached if self.strategy == "spec" else 0
+        )
+        last_idx = len(tiers) - 1
+        for idx, cand in enumerate(tiers):
+            yc = self._measure_full_tokens(cand.system_text, prompt, effort)
+            yc_lb = self._measure_full_tokens_lower_bound(cand.system_text, prompt, effort)
+            upper_limit = (2 * cand.target_1024) if idx == last_idx else (2 * cand.target_1024 - 64)
+            if cand.target_1024 >= min_cache and yc_lb >= min_in_safe and yc <= upper_limit:
+                return cand, yc, True
+        for idx, cand in enumerate(tiers):
+            yc = self._measure_full_tokens(cand.system_text, prompt, effort)
+            yc_lb = self._measure_full_tokens_lower_bound(cand.system_text, prompt, effort)
+            upper_limit = (2 * cand.target_1024) if idx == last_idx else (2 * cand.target_1024 - 64)
+            if yc <= upper_limit:
+                return cand, yc, (cand.target_1024 >= min_cache and yc_lb >= min_in_safe)
+        chosen = tiers[-1]
+        return chosen, self._measure_full_tokens(chosen.system_text, prompt, effort), False
+
     async def _ensure_tier_warm(self, tier_key: str, tier: PrefixTier, effort: str | None) -> None:
         if tier_key in self._blocked_tiers:
             raise ChannelIntegrityError(f"Tier {tier_key} blocked due to prior channel anomaly")
         if tier.target_1024 < 1024:
             return
+        miss_threshold = 3 if self.strategy == "spec" else 1
         state = self._tier_states.setdefault(tier_key, TierState())
         now = time.monotonic()
+        if now < state.failed_backoff_until:
+            return
         needs_warm = (
             not state.warm
             or (now - state.last_hit_monotonic) > self.idle_rewarm_s
-            or state.consecutive_misses >= 1
+            or state.consecutive_misses >= miss_threshold
         )
         if not needs_warm:
             return
@@ -1363,17 +1730,29 @@ class YiciyuanBaseClient(AsyncOpenAICompatClient):
             if tier_key in self._blocked_tiers:
                 raise ChannelIntegrityError(f"Tier {tier_key} blocked due to prior channel anomaly")
             now = time.monotonic()
+            if now < state.failed_backoff_until:
+                return
             needs_warm = (
                 not state.warm
                 or (now - state.last_hit_monotonic) > self.idle_rewarm_s
-                or state.consecutive_misses >= 1
+                or state.consecutive_misses >= miss_threshold
             )
             if not needs_warm:
                 return
-            inp, cached = await self._send_warmup(
-                tier.system_text, "init", effort=effort, bucket="init_warmup"
-            )
-            if inp is not None:
+            n_pings = self.init_warmup_pings if not state.warm else min(2, self.init_warmup_pings)
+
+            async def _ping(idx: int) -> tuple[int | None, int | None]:
+                if idx > 0 and self.warmup_delay_s > 0:
+                    await asyncio.sleep(min(0.25, self.warmup_delay_s) * idx)
+                return await self._send_warmup(
+                    tier.system_text, f"init-{idx}" if n_pings > 1 else "init", effort=effort, bucket="init_warmup"
+                )
+
+            results = await asyncio.gather(*[_ping(i) for i in range(n_pings)])
+            valid_inps: list[tuple[int, int | None]] = []
+            for inp, cached in results:
+                if inp is None:
+                    continue
                 if inp < tier.sys_tokens * 0.80:
                     msg = (
                         f"[CRITICAL CHANNEL ALERT] Warmup prompt_tokens={inp} << expected "
@@ -1388,15 +1767,28 @@ class YiciyuanBaseClient(AsyncOpenAICompatClient):
                         self._channel_aborted_reason = msg
                         raise ChannelIntegrityError(msg)
                     return
+                valid_inps.append((inp, cached))
+            if valid_inps:
                 if self.warmup_delay_s > 0:
                     await asyncio.sleep(self.warmup_delay_s)
                 state.warm = True
                 state.last_hit_monotonic = time.monotonic()
                 state.consecutive_misses = 0
+                state.failed_backoff_until = 0.0
+                best_inp, best_cached = max(valid_inps, key=lambda x: x[1] or 0)
                 note(
-                    f"[tier-warm] {tier_key} ready (in={inp}, cached={cached}, "
-                    f"target_1024={tier.target_1024})"
+                    f"[tier-warm] {tier_key} ready (pings={len(valid_inps)}/{n_pings}, "
+                    f"in={best_inp}, max_cached={best_cached}, target_1024={tier.target_1024})"
                 )
+            else:
+                # All pings failed: set cooldown backoff so queued waiters don't stampede serial rewarms
+                state.consecutive_misses = 0
+                if self.warm_fail_backoff_s > 0:
+                    state.failed_backoff_until = time.monotonic() + self.warm_fail_backoff_s
+                    note(
+                        f"[tier-warm-backoff] {tier_key} all {n_pings} warmup ping(s) failed; "
+                        f"skipping rewarm for {self.warm_fail_backoff_s:.0f}s"
+                    )
 
     async def _complete_with_retries(
         self, prompt: str, system: str, *, stage: str
@@ -1412,22 +1804,21 @@ class YiciyuanBaseClient(AsyncOpenAICompatClient):
         )
         tiers = self._build_tiers(eff_base_sys, stage, effort)
 
-        # Pick smallest static tier that covers `prompt` with 0 per-window warmup
-        chosen_tier = tiers[-1]
-        y_tokens = self._measure_full_tokens(chosen_tier.system_text, prompt, effort)
-        for cand in tiers:
-            yc = self._measure_full_tokens(cand.system_text, prompt, effort)
-            if 2 * cand.target_1024 >= yc:
-                chosen_tier = cand
-                y_tokens = yc
-                break
+        # Pick smallest tier satisfying dual base gate (`Y >= 7064` & `2*L >= Y` & `L >= 5000`)
+        chosen_tier, y_tokens, _ = self._select_tier(tiers, prompt, effort)
 
         sys_sig = hashlib.sha256(chosen_tier.system_text.encode()).hexdigest()[:12]
         tier_key = f"{stage}:{effort or 'none'}:T{chosen_tier.target_1024}:{sys_sig}"
         self.used_prompt_hashes[tier_key] = sys_sig
 
-        # 1) Static/cascade: ensure shared static tier is hot once across the entire run
-        if self.strategy in ("static", "cascade") and chosen_tier.target_1024 >= 1024:
+        # 1) Shared-tier strategies (`spec`/`static`/`cascade`): keep shared tier warm across all pools.
+        #    Skip 4-ping init warmup on standalone non-batch `_ReviewOut` calls (cost > single review!).
+        is_standalone_single_review = stage == "evaluation" and "<items>" not in eff_base_sys
+        if (
+            self.strategy in ("spec", "static", "cascade")
+            and chosen_tier.target_1024 >= 1024
+            and not (self.strategy == "spec" and is_standalone_single_review)
+        ):
             try:
                 await self._ensure_tier_warm(tier_key, chosen_tier, effort)
             except ChannelIntegrityError as exc:
@@ -1435,25 +1826,28 @@ class YiciyuanBaseClient(AsyncOpenAICompatClient):
                 return None, Cost(), f"channel_aborted: {exc}"
 
         # 2) Per-window prefix warmup:
-        #    - `warmup`: strict original formula `P = max(3072, ceil_1024(Y/2))` on unmodified prompts
-        #    - `static`/`cascade`: only when Y exceeds `2 * chosen_tier.target_1024`
+        #    - `warmup`: updated for 2026-12-14 dual gate (skip futile warmup if Y < min_base_input;
+        #      floor P >= ceil_1024(min_base_cached))
+        #    - `spec`/`static`/`cascade`: only ultra-rare fallback when Y exceeds `2 * chosen_tier.target_1024`
+        p_min_cfg = max(1024, ((self.cost_tel.pricing.min_base_cached + 1023) // 1024) * 1024)
         if self.strategy == "warmup":
-            p_target = max(3072, 1024 * ((y_tokens + 2047) // 2048))
-            if p_target < y_tokens - 4:
-                sliced_u = self._slice_user_for_prefix(
-                    chosen_tier.system_text, prompt, p_target, effort
-                )
-                if sliced_u is not None:
-                    await self._send_warmup(
-                        chosen_tier.system_text,
-                        sliced_u,
-                        effort=effort,
-                        bucket="cascade_warmup",
+            if y_tokens >= self.cost_tel.pricing.min_base_input:
+                p_target = max(p_min_cfg, 1024 * ((y_tokens + 2047) // 2048))
+                if p_target < y_tokens - 4:
+                    sliced_u = self._slice_user_for_prefix(
+                        chosen_tier.system_text, prompt, p_target, effort
                     )
-                    if self.warmup_delay_s > 0:
-                        await asyncio.sleep(self.warmup_delay_s)
+                    if sliced_u is not None:
+                        await self._send_warmup(
+                            chosen_tier.system_text,
+                            sliced_u,
+                            effort=effort,
+                            bucket="cascade_warmup",
+                        )
+                        if self.warmup_delay_s > 0:
+                            await asyncio.sleep(self.warmup_delay_s)
         elif y_tokens > 2 * chosen_tier.target_1024:
-            p_target = 1024 * ((y_tokens + 2047) // 2048)
+            p_target = max(p_min_cfg, 1024 * ((y_tokens + 2047) // 2048))
             if p_target >= 1024 and p_target < y_tokens - 32:
                 sliced_u = self._slice_user_for_prefix(
                     chosen_tier.system_text, prompt, p_target, effort
@@ -1629,11 +2023,22 @@ class YiciyuanBaseClient(AsyncOpenAICompatClient):
 
                 # Update tier cache liveness state (only if channel not compromised)
                 if not system_dropped:
-                    if cached_opt and cached_opt > 0:
+                    if self.cost_tel.pricing.is_base_tier(inp, cached_opt) or (
+                        self.strategy != "spec" and cached_opt and cached_opt > 0
+                    ):
                         tier_state.warm = True
                         tier_state.last_hit_monotonic = time.monotonic()
                         tier_state.consecutive_misses = 0
-                    elif cached_opt == 0 and y_tokens <= 2 * chosen_tier.target_1024:
+                    elif (
+                        cached_opt is not None
+                        and (
+                            cached_opt == 0
+                            or (
+                                self.strategy == "spec"
+                                and cached_opt < self.cost_tel.pricing.min_base_cached
+                            )
+                        )
+                    ) and y_tokens <= 2 * chosen_tier.target_1024:
                         tier_state.consecutive_misses += 1
 
                 call_cost = Cost(
@@ -1782,9 +2187,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     p.add_argument(
         "--strategy",
-        choices=["warmup", "static", "cascade"],
-        default="warmup",
-        help="缓存命中策略：warmup=不改原提示词逐窗快预热(18篇盲评合格单价最低默认)，static=共享静态分档(最快但长范例易降evidential_support)，cascade=S3072级联预热",
+        choices=["spec", "warmup", "static", "cascade"],
+        default="spec",
+        help="缓存命中策略：spec=默认v2零范例反幻觉共享三档(T6144/T7168/T8192，穿透多池+满足>=7000/>=5000双门槛且0逐窗预热)，warmup=原提示逐窗预热(>=5120)，static=旧版带示例静态分档，cascade=级联预热",
     )
     p.add_argument("--reasoning-effort", choices=["high", "low", "none"], default="high", help="抽取思考强度（默认 high）")
     p.add_argument(
@@ -1832,12 +2237,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--focus", default="")
     p.add_argument("--family")
     p.add_argument("--project")
-    # Pricing parameters (USD per 1M tokens)
-    p.add_argument("--base-in", type=float, default=0.15)
-    p.add_argument("--base-cached", type=float, default=0.12)
-    p.add_argument("--base-out", type=float, default=0.30)
-    p.add_argument("--base2-in", type=float, default=0.375)
-    p.add_argument("--base2-out", type=float, default=0.75)
+    # Pricing parameters (USD per 1M tokens, 2026-12-14 国产大模型 0.06x)
+    p.add_argument("--base-in", type=float, default=0.12)
+    p.add_argument("--base-cached", type=float, default=0.09)
+    p.add_argument("--base-out", type=float, default=0.48)
+    p.add_argument("--base2-in", type=float, default=0.48)
+    p.add_argument("--base2-out", type=float, default=1.44)
+    p.add_argument("--min-base-input", type=int, default=BASE_MIN_INPUT_TOKENS)
+    p.add_argument("--min-base-cached", type=int, default=BASE_MIN_CACHED_TOKENS)
     args = p.parse_args(argv)
     if not 1 <= args.min_concurrency <= args.start_concurrency <= args.max_concurrency:
         p.error("并发参数须满足 1 <= min <= start <= max")
@@ -1888,6 +2295,7 @@ async def execute(items: list[Any], args: argparse.Namespace, api_key: str) -> d
         adaptive=args.adaptive,
         review=args.review,
         review_batch_size=args.review_batch_size,
+        single_review_via_batch=(args.strategy in ("spec", "static")),
         anchor_context=args.anchor_context,
         strip_backmatter=not args.keep_backmatter,
         language=args.language,
@@ -1924,6 +2332,8 @@ async def execute(items: list[Any], args: argparse.Namespace, api_key: str) -> d
         base_out=args.base_out,
         base2_in=args.base2_in,
         base2_out=args.base2_out,
+        min_base_input=args.min_base_input,
+        min_base_cached=args.min_base_cached,
     )
     args.out.mkdir(parents=True, exist_ok=True)
     run_id = uuid.uuid4().hex[:12]
@@ -1932,8 +2342,8 @@ async def execute(items: list[Any], args: argparse.Namespace, api_key: str) -> d
     tok = _resolve_tokenizer(args)
     tok_mode = "exact_v41" if (tok and tok.available) else "zero_dep_est"
     note(
-        f"[init] run_id={run_id} strategy={args.strategy} ext_effort={ext_effort} rev_effort={rev_effort} "
-        f"max_tokens={args.max_tokens} tokenizer={tok_mode} strict_guard={args.strict_channel_guard}"
+        f"[init] kit_version={KIT_VERSION} run_id={run_id} strategy={args.strategy} ext_effort={ext_effort} "
+        f"rev_effort={rev_effort} max_tokens={args.max_tokens} tokenizer={tok_mode} strict_guard={args.strict_channel_guard}"
     )
     client = YiciyuanBaseClient(
         model=args.model,
@@ -1981,6 +2391,7 @@ async def execute(items: list[Any], args: argparse.Namespace, api_key: str) -> d
         else None
     )
     run_entry = {
+        "kit_version": KIT_VERSION,
         "run_id": run_id,
         "run_utc": result["ts"],
         "url": args.url,
@@ -2094,12 +2505,23 @@ def _run_offline_check(items: list[Any], args: argparse.Namespace) -> None:
     tok = _resolve_tokenizer(args)
     tok_mode = "exact_v41" if (tok and tok.available) else "zero_dep_est"
     note(
-        f"[check] tokenizer={tok_mode} strategy={args.strategy} "
-        f"ext_effort={ext_effort} rev_effort={rev_effort} max_windows={args.max_windows}"
+        f"[check] kit_version={KIT_VERSION} tokenizer={tok_mode} strategy={args.strategy} "
+        f"ext_effort={ext_effort} rev_effort={rev_effort} max_windows={args.max_windows} "
+        f"base_gate=(in>={args.min_base_input},cache>={args.min_base_cached})"
     )
 
     gate = AdaptiveConcurrencyGate(start_limit=1, min_limit=1, max_limit=1)
-    tel = BaseCostTelemetry(Pricing())
+    tel = BaseCostTelemetry(
+        Pricing(
+            base_in=args.base_in,
+            base_cached=args.base_cached,
+            base_out=args.base_out,
+            base2_in=args.base2_in,
+            base2_out=args.base2_out,
+            min_base_input=args.min_base_input,
+            min_base_cached=args.min_base_cached,
+        )
+    )
     dummy = YiciyuanBaseClient(
         model=args.model,
         base_url=args.url,
@@ -2175,16 +2597,8 @@ def _run_offline_check(items: list[Any], args: argparse.Namespace) -> None:
                         passages=_render(traj, start, end),
                         n=quota,
                     )
-                    chosen = ext_tiers[-1]
-                    y_tok = dummy._measure_full_tokens(chosen.system_text, prompt, ext_effort)
-                    hit_label = "cascade_fallback"
-                    for cand in ext_tiers:
-                        yc = dummy._measure_full_tokens(cand.system_text, prompt, ext_effort)
-                        if 2 * cand.target_1024 >= yc:
-                            chosen = cand
-                            y_tok = yc
-                            hit_label = f"T{cand.target_1024}"
-                            break
+                    chosen, y_tok, meets_zero_warm = dummy._select_tier(ext_tiers, prompt, ext_effort)
+                    hit_label = f"T{chosen.target_1024}" if meets_zero_warm else "cascade_fallback"
                     tier_counts[hit_label] += 1
                     y_vals.append(y_tok)
                 papers_ok += 1

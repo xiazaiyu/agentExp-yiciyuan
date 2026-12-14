@@ -15,5 +15,7 @@ build/
 library/*.db*
 .env
 .env.*.tmp
+runs/
+*.log
 settings.yaml
 papers/**/fulltext.parquet

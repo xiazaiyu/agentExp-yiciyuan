@@ -169,6 +169,7 @@ class BulkConfig:
     max_retries: int = 6
     review: bool = True
     review_batch_size: int = DEFAULT_BATCH_SIZE
+    single_review_via_batch: bool = False
     focus: str = ""
     task_family: str | None = None
     project: str | None = None
@@ -1639,6 +1640,9 @@ async def run_bulk_read(
     async def execute_review_single(unit: ExperienceUnit) -> None:
         if check_client_abort() or stats["aborted"]:
             return
+        if cfg.single_review_via_batch:
+            await execute_review_batch([unit], allow_fallback=False)
+            return
         prompt = _REV_USER_PROMPT.format(
             evidence=_evidence(unit, active_trajs.get) or "(none cited)",
             form=unit.form,
@@ -1684,10 +1688,12 @@ async def run_bulk_read(
             failures_fh.flush()
         mark_unit_review_finished(unit)
 
-    async def execute_review_batch(batch: list[ExperienceUnit]) -> None:
+    async def execute_review_batch(
+        batch: list[ExperienceUnit], *, allow_fallback: bool = True
+    ) -> None:
         if check_client_abort() or stats["aborted"]:
             return
-        if len(batch) == 1:
+        if len(batch) == 1 and not cfg.single_review_via_batch:
             await execute_review_single(batch[0])
             return
         id_map: dict[str, ExperienceUnit] = {}
@@ -1707,7 +1713,7 @@ async def run_bulk_read(
                 f"</item>"
             )
         prompt = _BATCH_USER_PROMPT.format(items="\n\n".join(blocks))
-        out, call_cost, _ = await llm.complete_json(
+        out, call_cost, err = await llm.complete_json(
             prompt, _BatchReviewOut, system=rev_batch_sys, stage="evaluation"
         )
         aborted_now = check_client_abort()
@@ -1766,8 +1772,24 @@ async def run_bulk_read(
                 )
                 mark_unit_review_finished(unit)
             elif not aborted_now:
-                tel.review_fallbacks += 1
-                enqueue(1, "review_single", unit)
+                if allow_fallback and len(batch) > 1:
+                    tel.review_fallbacks += 1
+                    enqueue(1, "review_single", unit)
+                else:
+                    stats["reviews_failed"] += 1
+                    failures_fh.write(
+                        json.dumps(
+                            {
+                                "kind": "review",
+                                "unit_id": unit.id,
+                                "error": redact_secrets(err or "invalid_review", llm_secrets),
+                            },
+                            ensure_ascii=False,
+                        )
+                        + "\n"
+                    )
+                    failures_fh.flush()
+                    mark_unit_review_finished(unit)
         reviews_fh.flush()
 
     started_wall = time.perf_counter()
