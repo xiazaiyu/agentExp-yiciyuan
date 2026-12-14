@@ -1,0 +1,749 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentExp</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Cpath d='M9 22l7-13 7 13M12 17h8' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="side-top">
+      <div class="brand">
+        <span class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 22l7-13 7 13M12 17h8"/></svg></span>
+        <span class="brand-name">AgentExp</span>
+      </div>
+      <button class="icon-btn" id="sidebar-close" data-i18n-title="nav.close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+    </div>
+    <button class="new-session" id="new-session"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="nav.new"></span></button>
+    <div class="history projects">
+      <div class="nav-label-row">
+        <span class="nav-label" data-i18n="nav.projects"></span>
+        <button class="icon-btn tiny" id="project-add" type="button" data-i18n-title="nav.newProject"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      </div>
+      <div id="history"></div>
+    </div>
+    <nav class="nav" id="nav">
+      <div class="nav-group collapsible open" id="nav-group-knowledge" role="group" aria-labelledby="nav-knowledge">
+        <button type="button" id="nav-knowledge" class="nav-label nav-group-toggle" aria-expanded="true">
+          <span data-i18n="nav.knowledge"></span>
+          <svg class="caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+        </button>
+        <div class="nav-group-items">
+          <button class="nav-item" data-tab="experience"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6L20 9.3l-4 4.1.9 5.6L12 16.4 7.1 19l.9-5.6-4-4.1 5.4-.7z"/></svg><span data-i18n="tab.experience"></span></button>
+          <button class="nav-item" data-tab="library"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg><span data-i18n="tab.library"></span></button>
+          <button class="nav-item" data-tab="quality"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 2h3v16H5V5h3z"/><path d="M9 12l2 2 4-4M9 17h6"/></svg><span data-i18n="tab.quality"></span></button>
+        </div>
+      </div>
+      <div class="nav-group collapsible open" id="nav-group-acquisition" role="group" aria-labelledby="nav-acquisition">
+        <button type="button" id="nav-acquisition" class="nav-label nav-group-toggle" aria-expanded="true">
+          <span data-i18n="nav.acquisition"></span>
+          <svg class="caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+        </button>
+        <div class="nav-group-items">
+          <button class="nav-item" data-tab="reading"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M8 7h8M8 11h6"/></svg><span data-i18n="tab.reading"></span></button>
+          <button class="nav-item" data-tab="formation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="3"/><path d="M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg><span data-i18n="tab.formation"></span></button>
+          <button class="nav-item" data-tab="skills"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg><span data-i18n="tab.skills"></span></button>
+        </div>
+      </div>
+      <div class="nav-group collapsible open" id="nav-group-maintenance" role="group" aria-labelledby="nav-maintenance">
+        <button type="button" id="nav-maintenance" class="nav-label nav-group-toggle" aria-expanded="true">
+          <span data-i18n="nav.maintenance"></span>
+          <svg class="caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+        </button>
+        <div class="nav-group-items">
+          <button class="nav-item" data-tab="dedup"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span data-i18n="tab.dedup"></span></button>
+          <button class="nav-item" data-tab="conflicts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg><span data-i18n="tab.conflicts"></span></button>
+          <button class="nav-item" data-tab="refine"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg><span data-i18n="tab.refine"></span></button>
+          <button class="nav-item" data-tab="merge"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M6 8.5v2a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4v-2M12 14.5V15.5"/></svg><span data-i18n="tab.merge"></span></button>
+          <button class="nav-item" data-tab="retire"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg><span data-i18n="tab.retire"></span></button>
+          <button class="nav-item" data-tab="distill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16l-6 7v7l-4 2v-9z"/></svg><span data-i18n="tab.distill"></span></button>
+        </div>
+      </div>
+      <div class="nav-group collapsible open" id="nav-group-debugging" role="group" aria-labelledby="nav-debugging">
+        <button type="button" id="nav-debugging" class="nav-label nav-group-toggle" aria-expanded="true">
+          <span data-i18n="nav.debugging"></span>
+          <svg class="caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+        </button>
+        <div class="nav-group-items">
+          <button class="nav-item" data-tab="retrieval"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><span data-i18n="tab.retrieval"></span></button>
+          <button class="nav-item" data-tab="eval"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M7 15v-4M12 15V7M17 15v-6"/></svg><span data-i18n="tab.eval"></span></button>
+        </div>
+      </div>
+    </nav>
+    <div class="side-foot">
+      <button class="nav-item" data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span data-i18n="tab.settings"></span></button>
+      <div id="status"></div>
+      <button class="lang" id="lang" title="中文 / English"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 2.5 15.3 0 18M12 3c-2.5 2.7-2.5 15.3 0 18"/></svg><span></span></button>
+    </div>
+  </aside>
+  <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical"
+    aria-controls="sidebar" aria-valuemin="200" aria-valuemax="480" tabindex="0" data-i18n-title="nav.resize"></div>
+  <div class="scrim" id="scrim"></div>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn menu" id="sidebar-open" aria-controls="sidebar" aria-expanded="false" data-i18n-title="nav.menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <div class="titles">
+        <h1 id="page-title"></h1>
+        <p id="page-desc"></p>
+      </div>
+    </header>
+
+    <div class="banner hidden" id="empty-banner">
+      <span data-i18n="banner.empty"></span>
+      <button id="seed" class="primary small" data-i18n="banner.seed"></button>
+    </div>
+    <div class="toast hidden" id="toast" role="status"></div>
+
+    <!-- Compare: a conversation thread with a composer -->
+    <section id="tab-compare" class="view chat">
+      <div class="thread" id="thread">
+        <div class="empty-state" id="cmp-empty">
+          <div class="empty-logo"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 22l7-13 7 13M12 17h8"/></svg></div>
+          <h2 data-i18n="compare.emptyTitle"></h2>
+          <p data-i18n="compare.emptyText"></p>
+          <div class="suggestions" id="cmp-suggestions"></div>
+        </div>
+      </div>
+      <div class="composer-wrap">
+        <div class="composer" id="composer">
+          <textarea id="cmp-task" rows="1" data-i18n-placeholder="compare.taskHint"></textarea>
+          <div class="composer-bar">
+            <div class="lib-picker" id="cmp-libs-wrap" data-lib-picker="compare">
+              <button type="button" class="chip-btn lib-pick-btn" id="cmp-libs-btn" aria-expanded="false"></button>
+              <div class="lib-pick-menu hidden" id="cmp-libs-menu"></div>
+            </div>
+            <label class="chip-btn project-pick" data-i18n-title="project.pickHint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><select id="cmp-project" data-project-select="none"></select></label>
+            <label class="chip-btn staged-pick" data-i18n-title="compare.stagedHint"><input type="checkbox" id="cmp-staged"><span data-i18n="compare.staged"></span></label>
+            <label class="chip-btn staged-pick" data-i18n-title="compare.contrastHint"><input type="checkbox" id="cmp-contrast" checked><span data-i18n="compare.contrastToggle"></span></label>
+            <span class="composer-hint" id="cmp-busy"></span>
+            <button class="send" id="cmp-run" data-i18n-title="compare.run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+          </div>
+        </div>
+        <p class="composer-note" data-i18n="compare.composerNote"></p>
+      </div>
+    </section>
+
+    <section id="tab-reading" class="view page hidden">
+    <div class="card">
+      <p class="muted" data-i18n="reading.hint"></p>
+      <div class="seg" id="rd-kind">
+        <button data-kind="text" class="active" data-i18n="reading.kindText"></button>
+        <button data-kind="file" data-i18n="reading.kindFile"></button>
+        <button data-kind="url" data-i18n="reading.kindUrl"></button>
+        <button data-kind="directory" data-i18n="reading.kindDir"></button>
+      </div>
+      <div class="rd-input" data-kind="text">
+        <label class="field"><span data-i18n="reading.text"></span>
+          <textarea id="rd-text" rows="12"></textarea></label>
+      </div>
+      <div class="rd-input hidden" data-kind="file">
+        <label class="field"><span data-i18n="reading.file"></span>
+          <input type="file" id="rd-file" accept=".txt,.md,.markdown,.pdf,.html,.htm"></label>
+      </div>
+      <div class="rd-input hidden" data-kind="url">
+        <label class="field"><span>URL</span>
+          <input id="rd-url" placeholder="https://arxiv.org/abs/..."></label>
+      </div>
+      <div class="rd-input hidden" data-kind="directory">
+        <label class="field"><span data-i18n="reading.dir"></span>
+          <input id="rd-dir" placeholder="/path/to/docs"></label>
+        <div class="actions">
+          <label class="check"><input type="checkbox" id="rd-recursive" checked> <span data-i18n="reading.recursive"></span></label>
+          <label class="check"><input type="checkbox" id="rd-skip-existing"> <span data-i18n="reading.skipExisting"></span></label>
+        </div>
+      </div>
+      <div class="lib-target" id="rd-lib-target" data-library-target="rd"></div>
+      <label class="field narrow rd-published"><span data-i18n="reading.published"></span>
+        <input id="rd-published" data-i18n-placeholder="reading.publishedHint"></label>
+      <label class="field narrow"><span data-i18n="common.project"></span>
+        <select id="rd-project" data-project-select="general"></select></label>
+      <div class="actions">
+        <label class="check"><input type="checkbox" id="rd-maintain" checked> <span data-i18n="reading.admit"></span></label>
+        <span class="muted" id="rd-note" data-busy="reading.busy"></span>
+        <button id="rd-run" class="primary" data-i18n="reading.run"></button>
+      </div>
+      <div class="warn hidden" id="rd-limit" role="alert"></div>
+      <div class="progress hidden" id="rd-progress" role="status"><div class="bar"><span></span></div><span class="muted"></span></div>
+      <div id="rd-result"></div>
+    </div>
+  </section>
+
+    <section id="tab-skills" class="view page hidden">
+    <div class="card">
+      <p class="muted" data-i18n="skills.hint"></p>
+      <div class="seg" id="sk-kind">
+        <button data-kind="path" class="active" data-i18n="skills.kindPath"></button>
+        <button data-kind="file" data-i18n="reading.kindFile"></button>
+        <button data-kind="url" data-i18n="skills.kindUrl"></button>
+      </div>
+      <div class="sk-input" data-kind="path">
+        <label class="field"><span data-i18n="skills.path"></span>
+          <input id="sk-path" placeholder="~/.claude/skills"></label>
+      </div>
+      <div class="sk-input hidden" data-kind="file">
+        <label class="field"><span data-i18n="skills.file"></span>
+          <input type="file" id="sk-file" accept=".md,.markdown,.zip,.skill"></label>
+      </div>
+      <div class="sk-input hidden" data-kind="url">
+        <label class="field"><span>URL</span>
+          <input id="sk-url" placeholder="https://github.com/anthropics/skills/tree/main/skills/pdf"></label>
+      </div>
+      <div class="actions">
+        <span class="muted" id="sk-load-note" data-busy="skills.loading"></span>
+        <button id="sk-load" data-i18n="skills.load"></button>
+      </div>
+      <div id="sk-picker" class="hidden">
+        <div class="sk-head">
+          <label class="check"><input type="checkbox" id="sk-all"> <span id="sk-count"></span></label>
+          <input id="sk-filter" data-i18n-placeholder="skills.filter">
+        </div>
+        <div id="sk-list" class="sk-list"></div>
+        <div class="lib-target" id="sk-lib-target" data-library-target="sk"></div>
+        <div class="grid3">
+          <label class="field"><span data-i18n="common.project"></span>
+            <select id="sk-project" data-project-select="general"></select></label>
+          <label class="field"><span data-i18n="common.family"></span><input id="sk-family"></label>
+          <label class="field"><span data-i18n="skills.focus"></span><input id="sk-focus"></label>
+        </div>
+        <div class="actions">
+          <label class="check"><input type="checkbox" id="sk-references" checked> <span data-i18n="skills.references"></span></label>
+          <label class="check" data-i18n-title="skills.wholeHint"><input type="checkbox" id="sk-whole"> <span data-i18n="skills.whole"></span></label>
+          <label class="check"><input type="checkbox" id="sk-maintain" checked> <span data-i18n="reading.admit"></span></label>
+          <span class="muted" id="sk-note" data-busy="common.working"></span>
+          <button id="sk-run" class="primary" data-i18n="skills.run"></button>
+        </div>
+      </div>
+      <div class="progress hidden" id="sk-progress" role="status"><div class="bar"><span></span></div><span class="muted"></span></div>
+      <div id="sk-result"></div>
+    </div>
+  </section>
+
+    <section id="tab-experience" class="view page hidden">
+    <div class="xp-toolbar">
+      <select id="xp-library" data-library-select></select>
+      <select id="xp-project" data-project-select="filter"></select>
+      <button id="xp-refresh" data-i18n="common.refresh"></button>
+    </div>
+    <div class="stats" id="xp-overview"></div>
+    <div id="xp-dashboard"></div>
+  </section>
+
+    <section id="tab-library" class="view page hidden">
+    <div class="card filters">
+      <select id="lib-library" data-library-select></select>
+      <select id="lib-status">
+        <option value="" data-i18n="library.allStatus"></option>
+        <option value="admitted" data-i18n="state.admitted"></option><option value="candidate" data-i18n="state.candidate"></option>
+        <option value="deferred" data-i18n="state.deferred"></option><option value="rejected" data-i18n="state.rejected"></option>
+        <option value="retired" data-i18n="state.retired"></option>
+      </select>
+      <select id="lib-form">
+        <option value="" data-i18n="library.allForms"></option>
+        <option value="semantic" data-i18n="form.semantic"></option><option value="procedural" data-i18n="form.procedural"></option>
+        <option value="trajectory" data-i18n="form.trajectory"></option>
+      </select>
+      <select id="lib-project" data-project-select="filter"></select>
+      <input id="lib-family" data-i18n-placeholder="common.family">
+      <input id="lib-q" data-i18n-placeholder="library.search">
+      <span class="muted" id="lib-count"></span>
+      <button id="lib-admit" class="primary hidden" data-i18n="library.admit"></button>
+      <button id="lib-refresh" data-i18n="common.refresh"></button>
+    </div>
+    <div class="progress hidden" id="lib-admit-progress" role="status"><div class="bar"><span></span></div><span class="muted"></span></div>
+    <div class="card table-scroll"><table class="table" id="lib-table"></table></div>
+    <button id="lib-more" class="hidden"></button>
+  </section>
+
+    <section id="tab-formation" class="view page hidden">
+      <div class="card">
+        <h3 data-i18n="formation.title"></h3>
+        <p class="muted" data-i18n="formation.hint"></p>
+        <div class="filters">
+          <select id="tr-library" data-library-select></select>
+          <label class="check"><input type="checkbox" id="tr-unformed" checked> <span data-i18n="formation.unformed"></span></label>
+          <select id="tr-outcome">
+            <option value="" data-i18n="formation.allOutcomes"></option>
+            <option value="success" data-i18n="outcome.success"></option><option value="failure" data-i18n="outcome.failure"></option>
+            <option value="partial" data-i18n="outcome.partial"></option><option value="unknown" data-i18n="outcome.unknown"></option>
+          </select>
+          <select id="tr-project" data-project-select="filter"></select>
+          <input id="tr-q" data-i18n-placeholder="formation.search">
+          <button id="tr-refresh" data-i18n="common.refresh"></button>
+        </div>
+        <div class="sk-head">
+          <label class="check"><input type="checkbox" id="tr-all"> <span id="tr-count"></span></label>
+        </div>
+        <div id="tr-list" class="sk-list"></div>
+        <div class="lib-target" id="tr-lib-target" data-library-target="tr"></div>
+        <div class="actions">
+          <label class="check"><input type="checkbox" id="tr-maintain" checked> <span data-i18n="formation.admit"></span></label>
+          <span class="muted" id="tr-note" data-busy="common.working"></span>
+          <button id="tr-run" class="primary" data-i18n="formation.run"></button>
+        </div>
+        <div class="progress hidden" id="tr-progress" role="status"><div class="bar"><span></span></div><span class="muted"></span></div>
+        <div id="tr-result"></div>
+      </div>
+    </section>
+
+    <section id="tab-retrieval" class="view page hidden">
+    <div class="card">
+      <label class="field"><span data-i18n="retrieval.query"></span>
+        <textarea id="rt-query" rows="2" data-i18n-placeholder="retrieval.queryHint"></textarea></label>
+      <div class="filters">
+        <div class="lib-picker" id="rt-libs-wrap" data-lib-picker="retrieval">
+          <button type="button" class="chip-btn lib-pick-btn" id="rt-libs-btn" aria-expanded="false"></button>
+          <div class="lib-pick-menu hidden" id="rt-libs-menu"></div>
+        </div>
+        <label class="field narrow"><span data-i18n="common.project"></span>
+          <select id="rt-project" data-project-select="none"></select></label>
+        <label class="chip-btn staged-pick" data-i18n-title="retrieval.planHint"><input type="checkbox" id="rt-plan" checked><span data-i18n="retrieval.plan"></span></label>
+      </div>
+      <div class="actions">
+        <span class="muted" data-i18n="retrieval.hint"></span>
+        <button id="rt-run" class="primary" data-i18n="retrieval.run"></button>
+      </div>
+    </div>
+    <div id="rt-steps"></div>
+    <div id="rt-result"></div>
+  </section>
+
+    <section id="tab-eval" class="view page hidden">
+    <div class="card">
+      <label class="field"><span data-i18n="eval.tasks"></span>
+        <textarea id="ev-tasks" rows="10" class="mono" data-i18n-placeholder="eval.tasksHint">我们在做一个联网问答系统的评测，同一个问题搜出来的网页经常观点打架。现在想让大模型把不同来源的观点做个归类再评估，这种评测流程怎么设计才靠谱，有哪些容易踩的坑？ || 应指出先逐文档分别提取隐含答案和理由再按观点聚类，且评测时不能只看分组概括，必须要求模型回到每份原始文档核对（单纯聚类常将不同观点文档混为一簇）。
+客户要求医疗问答必须在本地部署，只能用 7B–24B 的开源小模型，而且是非英语场景、手里几乎没有高质量领域语料。怎么把小模型效果尽量拉近大模型，过程中要注意什么副作用？ || 应提出从大规模网页语料（如 FineWeb2）经 LLM 过滤结合传统 ML 筛出高质量领域语料，对小模型做持续预训练（CPT）后再做模型合并（如 SLERP）；并指出副作用或局限（如合并可能引入语言混杂、输出冗长，且在更大规模模型上不保证提升）。
+我们有一批开放式问答结果，没有人工写的标准答案，直接用 LLM-as-a-Judge 打分发现老是误判事实性错误。怎么改造自动评测方案能把准确率提上去？ || 应提出将评审改为搜索增强的主动检索 Agent（动态生成查询、检索、反思并迭代改进查询后综合外部证据判定），强调第一轮查询仅基于原问题生成而不预设待评回答正确，并优先选用更强模型做评审。
+用 PPO/GRPO 训练多轮对话问答（CQA）模型时，只给最终答案打分发现奖励太稀疏，模型学不会怎么在中间轮次改写查询和检索。奖励函数和训练数据该怎么设计？ || 应提出在复合奖励中加入意图感知的过程/轮级奖励，使检索和推理对齐跨轮演化的用户意图；并提及缺少人工查询改写数据时可用强模型（如 GPT-4.1）生成。
+用 Qwen2.5-7B 做多跳检索增强推理，迭代搜几轮后上下文塞满无关信息，模型要么检索词写偏、要么被干扰段落带跑偏。如果要专门微调+强化学习，架构和冷启动怎么设计比较好？ || 应提出双智能体拆分：由规划/推理角色（Reasoner）动态维护全局计划，由净化/筛选角色（Purifier）评估相关性并压缩上下文；先用教师模型合成 SFT 轨迹做冷启动，再用面向计划的奖励做 RL。
+同一个问题换个问法，我们部署的开源大模型就会给出前后矛盾的答案，但业务上没有人工标注数据可以拿来做监督微调。有什么无监督的训练方法能提高提示鲁棒性？ || 应提出基于多种提示变体采样并用多数投票生成硬伪标签，将模型分布选择性对齐到高置信度多数派同时鼓励变体间一致（指出仅靠一致性损失不足以保证正确）。
+我们测了几个主流开源多模态大模型解带几何图和统计图表的数学题，效果很不理想，甚至发现把图去掉只看文字题干有些题反而答得更好。这说明瓶颈在哪，工程上怎么改流水线？ || 应指出瓶颈在于视觉感知而非推理能力，应将感知与推理解耦为两阶段流水线：单独训练专门的感知模型从图表抽取关键信息，再交给推理模型求解。
+线上用的开源视觉大模型（LVLM）看图回答时经常瞎编图里没有的物体，但现在没有算力和时间去重新微调或改网络结构，推理阶段有什么免训练的解码干预思路？ || 应提出在推理阶段将视觉 token 投影到文本词表分布空间，在每个解码步选出与当前上下文最相关的视觉 token（如约束散度最小化）并据此修正 token logits 后再生成。
+训练多语言检索向量模型时，用常规的查询-段落对比学习，低资源语言的跨语言检索一直提不上去，硬加数据又会把原本很好的英语检索拉跨。训练损失和数据配比怎么调整？ || 应提出在常规查询-段落对比训练外引入反向训练方案，以英语段落作桥梁加强目标语言与英语对齐，且训练集各语言采用等量不重叠样本并以 nDCG@10 评测。
+用 CLIP 做工业品零样本/少样本异常检测，发现“正常”和“异常”提示词的文本向量离得太近，导致异常得分拉不开。不想重新训练模型，怎么在不重训的前提下锐化判定边界？ || 应提出免训练地基于正常与异常样本的文本和视觉差异构造差异向量，直接编辑 CLIP 文本嵌入以拉开语义边界（即插即用），并提及依赖反义词表或文本/视觉差异方向一致假设的局限。</textarea></label>
+      <div class="actions">
+        <div class="lib-picker" id="ev-libs-wrap" data-lib-picker="eval">
+          <button type="button" class="chip-btn lib-pick-btn" id="ev-libs-btn" aria-expanded="false"></button>
+          <div class="lib-pick-menu hidden" id="ev-libs-menu"></div>
+        </div>
+        <label class="field inline"><span data-i18n="eval.repeats"></span>
+          <input id="ev-repeats" type="number" min="1" max="5" value="1"></label>
+        <span class="muted" data-i18n="eval.hint"></span>
+        <button id="ev-run" class="primary" data-i18n="eval.run"></button>
+      </div>
+      <div class="progress hidden" id="ev-progress"><div class="bar"><span></span></div><span class="muted"></span></div>
+    </div>
+    <div id="ev-result"></div>
+  </section>
+    <section id="tab-quality" class="view page hidden">
+    <div class="card filters q-actions">
+      <select id="q-library" data-library-select></select>
+      <select id="q-project" data-project-select="filter"></select>
+      <label class="check"><input type="checkbox" id="q-redo"> <span data-i18n="xp.reviewRedo"></span></label>
+      <span class="muted" id="q-review-note" data-busy="xp.reviewBusy"></span>
+      <button id="q-refresh" class="ghost" data-i18n="common.refresh"></button>
+      <button id="q-review" class="primary" data-i18n="xp.reviewRun"></button>
+      <div class="progress hidden" id="q-review-progress"><div class="bar"><span></span></div><span class="muted"></span></div>
+    </div>
+    <div class="q-part">
+      <h2 data-i18n="quality.overviewTitle"></h2>
+      <p class="muted" data-i18n="quality.overviewHint"></p>
+    </div>
+    <div class="q-health" id="q-health"></div>
+    <div class="card xp-reviews" id="q-reviews"></div>
+    <div class="q-part">
+      <h2 data-i18n="quality.issuesTitle"></h2>
+      <p class="muted" data-i18n="quality.issuesHint"></p>
+    </div>
+    <div class="card" id="q-issues"></div>
+  </section>
+    <!-- Maintenance: Deduplication -->
+    <section id="tab-dedup" class="view page hidden">
+      <div class="card">
+        <p class="muted" data-i18n="maint.dedup.hint"></p>
+        <div class="filters maint-controls">
+          <select id="dd-library" data-library-select></select>
+          <label class="field inline"><span data-i18n="maint.dedup.threshold"></span>
+            <input id="dd-threshold" type="number" min="0.3" max="1" step="0.05" value="0.85"></label>
+          <select id="dd-project" data-project-select="filter"></select>
+          <label class="check"><input type="checkbox" id="dd-candidates" checked> <span data-i18n="maint.dedup.includeCandidates"></span></label>
+          <label class="check"><input type="checkbox" id="dd-same-cond"> <span data-i18n="maint.dedup.sameConditions"></span></label>
+          <button id="dd-scan" class="primary" data-i18n="maint.dedup.scan"></button>
+        </div>
+      </div>
+      <div id="dd-result"></div>
+    </section>
+
+    <!-- Maintenance: Conflict Detection -->
+    <section id="tab-conflicts" class="view page hidden">
+      <div class="card">
+        <p class="muted" data-i18n="maint.conflicts.hint"></p>
+        <div class="filters maint-controls">
+          <select id="cf-library" data-library-select></select>
+          <select id="cf-project" data-project-select="filter"></select>
+          <label class="check"><input type="checkbox" id="cf-llm"> <span data-i18n="maint.conflicts.useLlm"></span></label>
+          <label class="field inline"><span data-i18n="maint.conflicts.maxGroups"></span>
+            <input id="cf-max" type="number" min="1" max="200" step="5" value="30"></label>
+          <button id="cf-scan" class="primary" data-i18n="maint.conflicts.scan"></button>
+        </div>
+        <div class="progress hidden" id="cf-progress" role="status"><div class="bar"><span></span></div><span class="muted"></span></div>
+      </div>
+      <div id="cf-result"></div>
+    </section>
+
+    <!-- Maintenance: Refinement -->
+    <section id="tab-refine" class="view page hidden">
+      <div class="card">
+        <p class="muted" data-i18n="maint.refine.hint"></p>
+        <div class="seg" id="rf-mode">
+          <button data-mode="unit" class="active" data-i18n="maint.refine.modeUnit"></button>
+          <button data-mode="auto" data-i18n="maint.refine.modeAuto"></button>
+        </div>
+        <div id="rf-panel-unit">
+          <div class="filters maint-controls">
+            <select id="rf-library" data-library-select></select>
+            <select id="rf-project" data-project-select="filter"></select>
+            <input id="rf-q" data-i18n-placeholder="library.search">
+            <button id="rf-refresh" data-i18n="common.refresh"></button>
+          </div>
+          <div id="rf-list" class="maint-list"></div>
+          <div id="rf-editor" class="hidden"></div>
+        </div>
+        <div id="rf-panel-auto" class="hidden">
+          <p class="muted" data-i18n="maint.refine.autoHint"></p>
+          <div class="actions">
+            <select id="rf-auto-library" data-library-select></select>
+            <span class="muted" id="rf-auto-note"></span>
+            <button id="rf-auto-preview" data-i18n="maint.refine.autoPreview"></button>
+            <button id="rf-auto-apply" class="primary" data-i18n="maint.refine.autoApply"></button>
+          </div>
+          <div id="rf-auto-result"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Maintenance: Merge -->
+    <section id="tab-merge" class="view page hidden">
+      <div class="card">
+        <p class="muted" data-i18n="maint.merge.hint"></p>
+        <div class="filters maint-controls">
+          <select id="mg-library" data-library-select></select>
+          <select id="mg-project" data-project-select="filter"></select>
+          <input id="mg-q" data-i18n-placeholder="library.search">
+          <button id="mg-refresh" data-i18n="common.refresh"></button>
+        </div>
+        <div class="sk-head">
+          <span id="mg-count" class="muted"></span>
+          <button id="mg-clear" class="ghost small" data-i18n="maint.merge.clear"></button>
+        </div>
+        <div id="mg-list" class="sk-list"></div>
+        <div class="actions">
+          <div class="seg inline-seg" id="mg-mode">
+            <button data-mode="absorb" class="active" data-i18n="maint.merge.modeAbsorb"></button>
+            <button data-mode="llm" data-i18n="maint.merge.modeLlm"></button>
+          </div>
+          <span class="muted" id="mg-note"></span>
+          <button id="mg-preview" class="primary" data-i18n="maint.merge.preview"></button>
+        </div>
+      </div>
+      <div id="mg-result"></div>
+    </section>
+
+    <!-- Maintenance: Retirement -->
+    <section id="tab-retire" class="view page hidden">
+      <div class="card">
+        <p class="muted" data-i18n="maint.retire.hint"></p>
+        <div class="filters maint-controls">
+          <select id="rtm-library" data-library-select></select>
+          <label class="field inline"><span data-i18n="maint.retire.below"></span>
+            <input id="rtm-below" type="number" min="0" max="1" step="0.05" value="0.3"></label>
+          <label class="field inline"><span data-i18n="maint.retire.minObs"></span>
+            <input id="rtm-obs" type="number" min="0" max="100" step="1" value="5"></label>
+          <select id="rtm-project" data-project-select="filter"></select>
+          <label class="check"><input type="checkbox" id="rtm-protect" checked> <span data-i18n="maint.retire.protectCoverage"></span></label>
+          <button id="rtm-scan" class="primary" data-i18n="maint.retire.scan"></button>
+        </div>
+      </div>
+      <div id="rtm-result"></div>
+    </section>
+
+    <!-- Maintenance: Distillation / Region Consolidation -->
+    <section id="tab-distill" class="view page hidden">
+      <div class="card">
+        <p class="muted" data-i18n="maint.distill.hint"></p>
+        <div class="filters maint-controls">
+          <select id="ds-library" data-library-select></select>
+          <select id="ds-project" data-project-select="filter"></select>
+          <button id="ds-refresh" data-i18n="common.refresh"></button>
+        </div>
+      </div>
+      <div id="ds-candidates"></div>
+      <div class="card" id="ds-custom-card">
+        <h3 data-i18n="maint.distill.customTitle"></h3>
+        <p class="muted" data-i18n="maint.distill.customHint"></p>
+        <div class="sk-head">
+          <span id="ds-count" class="muted"></span>
+          <button id="ds-clear" class="ghost small" data-i18n="maint.merge.clear"></button>
+        </div>
+        <div id="ds-list" class="sk-list"></div>
+        <div class="actions">
+          <span class="muted" id="ds-note"></span>
+          <button id="ds-propose" class="primary" data-i18n="maint.distill.propose"></button>
+        </div>
+      </div>
+      <div id="ds-proposal"></div>
+      <div id="ds-history"></div>
+    </section>
+
+    <!-- Settings -->
+    <section id="tab-settings" class="view page hidden">
+      <div class="settings">
+        <div class="warn hidden" id="st-readonly" data-i18n="settings.readonly"></div>
+
+        <div class="card setting-group">
+          <div class="group-head"><h3 data-i18n="settings.library"></h3><p data-i18n="settings.libraryHint"></p></div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.libraryDir"></span><small data-i18n="settings.libraryDirHint"></small></div>
+            <div class="setting-control">
+              <input id="st-library-dir" class="mono" spellcheck="false" placeholder="library">
+              <div class="setting-note" id="st-library-dir-state"></div>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.db"></span><small data-i18n="settings.dbHint"></small></div>
+            <div class="setting-control">
+              <input id="st-db" class="mono" list="st-recent" spellcheck="false">
+              <datalist id="st-recent"></datalist>
+              <div class="setting-note" id="st-db-state"></div>
+              <div class="chips" id="st-recent-chips"></div>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.judgeSupport"></span><small data-i18n="settings.judgeSupportHint"></small></div>
+            <div class="setting-control"><label class="switch"><input type="checkbox" id="st-judge"><span></span></label></div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.judgeSelection"></span><small data-i18n="settings.judgeSelectionHint"></small></div>
+            <div class="setting-control"><label class="switch"><input type="checkbox" id="st-judge-selection"><span></span></label></div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.adapter"></span><small data-i18n="settings.adapterHint"></small></div>
+            <div class="setting-control"><select id="st-adapter"></select></div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="lib.manageTitle"></span><small data-i18n="lib.manageHint"></small></div>
+            <div class="setting-control">
+              <div id="st-libraries-list" class="lib-manage-list"></div>
+              <div class="lib-add-form">
+                <input id="st-lib-name" data-i18n-placeholder="lib.newNamePlaceholder">
+                <input id="st-lib-path" class="mono" data-i18n-placeholder="lib.newPathPlaceholder">
+                <button type="button" id="st-lib-add" class="small primary" data-i18n="lib.addBtn"></button>
+                <button type="button" id="st-lib-scan" class="small ghost" data-i18n="lib.scanBtn"></button>
+              </div>
+              <div class="setting-note" id="st-lib-note"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card setting-group">
+          <div class="group-head"><h3 data-i18n="settings.model"></h3><p data-i18n="settings.modelHint"></p></div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.provider"></span></div>
+            <div class="setting-control"><select id="st-llm-provider"></select></div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.modelName"></span><small data-i18n="settings.modelNameHint"></small></div>
+            <div class="setting-control"><input id="st-llm-model" data-i18n-placeholder="settings.providerDefault"></div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.baseUrl"></span><small data-i18n="settings.baseUrlHint"></small></div>
+            <div class="setting-control"><input id="st-llm-url" data-i18n-placeholder="settings.providerDefault"></div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.llmConcurrency"></span><small data-i18n="settings.llmConcurrencyHint"></small></div>
+            <div class="setting-control"><input id="st-llm-concurrency" type="number" min="1" max="32" step="1"></div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.apiKey"></span><small id="st-llm-keyname" class="mono"></small></div>
+            <div class="setting-control">
+              <input id="st-llm-key" type="password" autocomplete="off" data-i18n-placeholder="settings.keyPlaceholder">
+              <div class="setting-note" id="st-llm-keystate"></div>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label"></div>
+            <div class="setting-control actions">
+              <button id="st-test" data-i18n="settings.test"></button>
+              <span class="setting-note" id="st-test-result"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card setting-group">
+          <div class="group-head"><h3 data-i18n="settings.embedder"></h3><p data-i18n="settings.embedderHint"></p></div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.provider"></span></div>
+            <div class="setting-control"><select id="st-emb-provider"></select></div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.modelName"></span></div>
+            <div class="setting-control"><input id="st-emb-model" data-i18n-placeholder="settings.providerDefault"></div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.baseUrl"></span></div>
+            <div class="setting-control"><input id="st-emb-url" data-i18n-placeholder="settings.providerDefault"></div>
+          </div>
+          <div class="setting-row" id="st-emb-key-row">
+            <div class="setting-label"><span data-i18n="settings.apiKey"></span><small id="st-emb-keyname" class="mono"></small></div>
+            <div class="setting-control">
+              <input id="st-emb-key" type="password" autocomplete="off" data-i18n-placeholder="settings.keyPlaceholder">
+              <div class="setting-note" id="st-emb-keystate"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card setting-group">
+          <div class="group-head"><h3 data-i18n="settings.search"></h3><p data-i18n="settings.searchHint"></p></div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.provider"></span></div>
+            <div class="setting-control"><select id="st-search-provider"></select></div>
+          </div>
+          <div class="setting-row" id="st-search-count-row">
+            <div class="setting-label"><span data-i18n="settings.searchResults"></span><small data-i18n="settings.searchResultsHint"></small></div>
+            <div class="setting-control"><input id="st-search-results" type="number" min="1" max="10" step="1"></div>
+          </div>
+          <div class="setting-row" id="st-search-key-row">
+            <div class="setting-label"><span data-i18n="settings.apiKey"></span><small id="st-search-keyname" class="mono"></small></div>
+            <div class="setting-control">
+              <input id="st-search-key" type="password" autocomplete="off" data-i18n-placeholder="settings.keyPlaceholder">
+              <div class="setting-note" id="st-search-keystate"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card setting-group">
+          <div class="group-head"><h3 data-i18n="settings.reading"></h3><p data-i18n="settings.readingHint"></p></div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.readUnits"></span><small data-i18n="settings.readUnitsHint"></small></div>
+            <div class="setting-control"><input id="st-read-units" type="number" min="1" max="100" step="1"></div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label"><span data-i18n="settings.readCalls"></span><small data-i18n="settings.readCallsHint"></small></div>
+            <div class="setting-control"><input id="st-read-calls" type="number" min="1" max="200" step="1"></div>
+          </div>
+        </div>
+
+        <div class="warn hidden" id="st-reindex">
+          <span data-i18n="settings.reindexAsk"></span>
+          <button class="small" id="st-reindex-btn" data-i18n="settings.reindex"></button>
+        </div>
+        <div class="settings-bar">
+          <span class="setting-note" id="st-saved" role="status"></span>
+          <button class="ghost" id="st-reset" data-i18n="settings.discard"></button>
+          <button class="primary" id="st-save" data-i18n="settings.save"></button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<div class="drawer-scrim hidden" id="drawer-scrim"></div>
+<aside class="drawer hidden" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+  <div class="drawer-head">
+    <span class="drawer-title" id="drawer-title" data-i18n="drawer.title"></span>
+    <button class="icon-btn" id="drawer-close" data-i18n-title="drawer.close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+  </div>
+  <div id="drawer-body"></div>
+</aside>
+
+<dialog id="project-dialog" class="dialog">
+  <form method="dialog" id="project-form">
+    <h3 id="project-dialog-title"></h3>
+    <label class="field"><span data-i18n="project.name"></span><input id="pj-name" required maxlength="200"></label>
+    <label class="field"><span data-i18n="project.description"></span><textarea id="pj-description" rows="3" maxlength="4000"></textarea></label>
+    <label class="field"><span data-i18n="project.path"></span><input id="pj-path" maxlength="1000" data-i18n-placeholder="project.pathHint"></label>
+    <div class="actions">
+      <button type="button" class="ghost danger hidden" id="pj-delete" data-i18n="project.delete"></button>
+      <span class="spacer"></span>
+      <button type="button" class="ghost" id="pj-cancel" data-i18n="common.cancel"></button>
+      <button type="submit" class="primary" id="pj-save" data-i18n="common.save"></button>
+    </div>
+  </form>
+</dialog>
+
+<template id="turn-template">
+  <article class="turn">
+    <div class="msg user">
+      <div class="bubble" data-task></div>
+      <div class="msg-meta user-actions">
+        <button type="button" class="ghost small" data-copy-task data-i18n="common.copy"></button>
+        <button type="button" class="ghost small" data-edit-task data-i18n="common.edit"></button>
+      </div>
+    </div>
+    <div class="msg assistant">
+      <div class="avatar"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 22l7-13 7 13M12 17h8"/></svg></div>
+      <div class="assistant-body">
+        <div class="pending" role="status" data-pending><span class="dots"><i></i><i></i><i></i></span><span data-i18n="compare.running"></span></div>
+        <details class="tool hidden" data-search>
+          <summary><span class="tool-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 2.5 15.3 0 18M12 3c-2.5 2.7-2.5 15.3 0 18"/></svg></span><span data-search-title></span><span class="tool-meta" data-search-meta></span></summary>
+          <div class="tool-body" data-search-body></div>
+        </details>
+        <details class="tool hidden" data-guidance>
+          <summary><span class="tool-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg></span><span data-tool-title></span><span class="tool-meta" data-tool-meta></span></summary>
+          <div class="tool-body">
+            <div class="funnel" data-funnel></div>
+            <ol class="trace hidden" data-trace></ol>
+            <div data-legacy>
+              <div data-items></div>
+              <details class="raw"><summary data-i18n="compare.rendered"></summary><pre data-rendered></pre></details>
+              <div data-excluded></div>
+            </div>
+          </div>
+        </details>
+        <div class="answers hidden" data-answers>
+          <section class="answer" data-side="left">
+            <header><span class="answer-label"><i class="dot"></i><span data-i18n="compare.onlyWeb"></span><span class="better-badge hidden" data-better data-i18n="compare.betterBadge"></span></span><span class="header-right"><span class="meta" data-meta></span><button class="icon-btn copy-btn" type="button" data-copy data-i18n-title="common.copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></span></header>
+            <div class="output" data-output></div>
+            <footer class="judge" data-judge></footer>
+          </section>
+          <section class="answer with" data-side="right">
+            <header><span class="answer-label"><i class="dot"></i><span data-i18n="compare.withWeb"></span><span class="better-badge hidden" data-better data-i18n="compare.betterBadge"></span></span><span class="header-right"><span class="meta" data-meta></span><button class="icon-btn copy-btn" type="button" data-copy data-i18n-title="common.copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></span></header>
+            <div class="output" data-output></div>
+            <footer class="judge" data-judge></footer>
+          </section>
+        </div>
+        <section class="contrast hidden" data-contrast aria-live="polite">
+          <header>
+            <span class="contrast-title" data-i18n="compare.contrastTitle"></span>
+            <span class="contrast-verdict" data-contrast-verdict></span>
+            <button class="ghost small" data-contrast-btn></button>
+          </header>
+          <div class="contrast-body" data-contrast-body></div>
+        </section>
+        <div class="learn hidden" data-learn>
+          <div class="learn-row">
+            <span class="learn-title" data-i18n="compare.learn"></span>
+            <label class="inline-field"><span data-i18n="common.family"></span><input data-learn-family data-i18n-placeholder="compare.familyHint"></label>
+            <label class="check"><input type="checkbox" data-learn-admit> <span data-i18n="formation.admit"></span></label>
+            <button class="primary small" data-learn-btn data-i18n="compare.learnRun"></button>
+          </div>
+          <div class="lib-target compact" data-learn-target></div>
+          <p class="hint" data-i18n="compare.learnHint"></p>
+          <p class="hint hidden" data-admit-note data-i18n="compare.modelOnly"></p>
+          <div class="warn hidden" data-conflict data-i18n="compare.conflict"></div>
+          <div data-learned></div>
+        </div>
+      </div>
+    </div>
+  </article>
+</template>
+
+<script src="/static/i18n.js"></script>
+<script src="/static/maintenance.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
