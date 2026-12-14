@@ -9,11 +9,11 @@
 
 如果同学本机**已经有之前解压并配置好 `.env` 的 `agentExp-yiciyuan-kit` 目录**，**绝对不要删除或覆盖 `.env`、`.venv/`、论文目录和旧 `--out` 输出目录**，按以下 4 步原地升级即可无缝续跑：
 
-### 0.1 优雅停止正在运行的旧进程（如有）
-先检查是否仍有旧版 `yiciyuan_bulk.py` 进程在跑，如有则发送 `SIGTERM`（不要用 `kill -9`）等待其落盘退出：
+### 0.1 记录原路径并优雅停止旧进程（如有）
+先查看正在运行的旧版 `yiciyuan_bulk.py` 进程，**顺手记下原命令里的 `$PAPERS_DIR`（论文路径）与 `--out`（输出目录）**，再发送 `SIGTERM`（不要用 `kill -9`）等待其落盘退出；若旧进程已停，直接在本机已有 `agentExp-yiciyuan-kit` 目录及其 `runs/`（或原 `--out` 历史日志）确认原路径即可，无需让同学手动重找：
 ```bash
 pgrep -af "scripts/yiciyuan_bulk.py" || true
-# 若有旧 PID，先优雅停止：kill <PID>，等待 3~5 秒确认退出
+# 记下原命令行里的论文路径和 --out 路径，若有旧 PID 先优雅停止：kill <PID>，等待 3~5 秒确认退出
 ```
 *(已完成的论文、单个成功窗口和评审均已实时落盘在 `papers_done.jsonl` / `windows_done.jsonl` / `reviews_done.jsonl` 中，不会丢失。)*
 

@@ -1,3 +1,11 @@
+# AgentExp 亿次元批量论文抽取套件（`agentExp-yiciyuan-kit`）
+
+> **给 AI Coding Agent（Claude Code / Codex / Cursor / Antigravity 等）**：  
+> 请直接阅读并严格执行 **[AGENT_RUNBOOK.md](AGENT_RUNBOOK.md)**（所有升级命令、红线保护、不碰 `.env`/旧进度、离线预检、默认参数与续跑巡检均已完整写明，切勿自行删改参数或执行 `git clean`）。  
+> **手动操作参考**：[STUDENT_GUIDE.zh-CN.md](STUDENT_GUIDE.zh-CN.md) ｜ **更新日志**：[CHANGELOG.md](CHANGELOG.md)
+
+---
+
 # AgentExp
 
 **English** | [简体中文](README.zh-CN.md)
